@@ -904,6 +904,9 @@ struct JITSetupView: View {
                     Text("Automatic uses StikDebug when it is installed. Madeira does not silently change methods after a failure.")
                 }
 
+                // LoopbackStatus.swift (loopback-status): Wi-Fi, the tunnel and the loopback, each with its fix.
+                if LoopbackStatusModel.enabled { LoopbackStatusSection() }
+
                 if coordinator.method != .stikDebug {
                     Section {
                         LabeledContent("Pairing", value: pairingLabel)

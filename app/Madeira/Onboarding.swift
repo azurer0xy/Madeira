@@ -409,6 +409,7 @@ struct OnboardingView: View {
             Text("Madeira enables JIT through WireGuard, a free app that gives Madeira a network path to this \(device). SideStore makes its tunnel.")
                 .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 14) { WireGuardSteps() }
+            if LoopbackStatusModel.enabled { LoopbackStatusRows().padding(.vertical, 4) }   // LoopbackStatus.swift
             primary("Get WireGuard", symbol: "arrow.down.app") { JITVPN.openAppStore() }
             secondary("Continue") { model.next() }
         }
@@ -422,6 +423,7 @@ struct OnboardingView: View {
             if localDevVPNInstalled {
                 Label("LocalDevVPN is installed", systemImage: "checkmark.circle.fill")
                     .font(.headline).foregroundStyle(.green)
+                if LoopbackStatusModel.enabled { LoopbackStatusRows().padding(.vertical, 4) }   // LoopbackStatus.swift
                 primary("Continue", symbol: "arrow.right") { model.next() }
             } else {
                 primary("Get LocalDevVPN", symbol: "arrow.down.app") {

@@ -267,7 +267,9 @@ struct SettingsPageView: View {
             Section("Pointer") { LibraryPointerSettings() }
             if PadRumbleSetting.shown { PadRumbleSetting() }
         case .controllers: ControllersSettingsPage()
-        case .jit: JITSettingsSection()
+        case .jit:
+            if LoopbackStatusModel.enabled { LoopbackStatusSection() }   // LoopbackStatus.swift (loopback-status)
+            JITSettingsSection()
         case .signing: SigningSettingsSection()
         case .storage: StorageSection(open: { sheet = $0 })      // StorageManager.swift (storage-screen)
         case .saves: SavesSection()

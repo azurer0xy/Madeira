@@ -1,0 +1,56 @@
+# 进展记录：回环状态模块（Loopback Status）
+
+本分支基于 willfaust/Madeira `main`（`bbe835d`，madeira-0.3.31）。
+上游：https://github.com/willfaust/Madeira
+
+## 目标
+
+以 Madeira 为主体 UI，在现有 JIT 流程旁增加"连接状态"模块：
+在点"启用 JIT"之前，逐项显示 Wi-Fi / 隧道 / 回环三项是否就绪，失败项给出修复步骤与跳转。
+不改变 Madeira 现有的 JIT、配对、VPN 逻辑。
+
+## 依据（源码结论）
+
+- JIT 只能由 Madeira 自己发起（`StikJITHelper.swift`、`docs/JIT.md`），外部 App 不能替它附加调试器。
+- 回环探测沿用 `JITNetwork.swift` 的 `LoopbackProbe`：出口接口须为 utun 且地址在 10.7.0.0/16，再 TCP 连接 `10.7.0.1:62078`。
+- 回环只在启用 JIT 的几秒内需要；调试器 detach 后隧道即可关闭（`BuiltinVPN.stopBlocking`）。
+- SideStore 的角色：EMProxy（`127.0.0.1:51820`）应答 WireGuard 的 SideStore 隧道（本端 `10.7.0.10`，只路由 `10.7.0.1/32`）。SideStore 需在后台运行且开启 EMProxy。
+- JIT 是进程级标志，Madeira 重启后需重新启用。
+
+## 改动文件
+
+| 文件 | 说明 |
+|---|---|
+| `app/Madeira/LoopbackStatus.swift` | 新增：`LoopbackStatusModel`（三项检测）、`LoopbackStatusRows`（状态行）、`LoopbackFixSheet`（修复步骤）、`LoopbackStatusSection` |
+| `app/Madeira/SettingsPages.swift` | 设置 › JIT 顶部加入 Connection 分组 |
+| `app/Madeira/JITSetup.swift` | JIT setup 页加入同一分组 |
+| `app/Madeira/Onboarding.swift` | WireGuard / LocalDevVPN 引导页显示实时状态 |
+| `app/Madeira/Info.plist` | `LSApplicationQueriesSchemes` 增加 `sidestore` |
+| `app/Madeira.xcodeproj/project.pbxproj` | 注册新文件 |
+| `app/Madeira/Localizable.xcstrings` | 新增 32 条文案（de/es/ko/pt-BR/ru/zh-Hans） |
+
+配置开关：`madeira.cfg` 中 `env.MADEIRA_LOOPBACK_STATUS = 0` 隐藏该模块。
+日志标签：`[jit-loopback-status]`。
+
+## 状态
+
+- [x] 模块代码与 UI 接入
+- [x] 多语言文案
+- [ ] 在 macOS / Xcode 上编译验证（本机无 Swift 工具链）
+- [ ] 真机验证：Wi-Fi / 隧道 / 回环三种失败场景的检测与引导
+- [ ] 可选：向 Madeira 添加 `madeira://jit?x-success=` 回调，供外部启动器显示 JIT 状态
+
+## 构建
+
+参照上游 `BUILDING.md`：
+
+```sh
+git clone --recurse-submodules https://github.com/azurer0xy/Madeira.git
+cd Madeira
+git checkout feature/loopback-status
+./tools/build-ipa.sh
+```
+
+## 许可
+
+与上游相同：GPL-3.0-or-later（含 Madeira Converter Exception）。
