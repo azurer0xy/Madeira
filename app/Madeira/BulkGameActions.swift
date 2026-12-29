@@ -26,28 +26,12 @@ import SwiftUI
     private var task: Task<Void, Never>?
     private var currentPause: (@MainActor () -> Void)?
 
-    /// Every installed game Madeira downloaded itself, in a stable order (Steam, Epic, GOG, EA).
+    /// Every installed game Madeira downloaded itself, in a stable order.
     static func items() -> [Item] {
         var out: [Item] = []
         let steam = SteamOwnedLibrary.shared
         for g in SteamGamesModel.shared.games where g.installed && SteamInstallPaths.isManaged(library: g.library) {
             out.append(Item(id: "steam-\(g.id)", title: g.name, start: { steam.repair(g.id) }, pause: { steam.pause(g.id) }, state: { switch steam.downloads[g.id]?.state { case nil: return .none; case .paused?: return .paused; case .failed?: return .failed; default: return .running } }))
-        }
-        let epic = EpicLibrary.shared
-        for (k, g) in epic.installed.sorted(by: { $0.value.title < $1.value.title }) {
-            out.append(Item(id: "epic-\(k)", title: g.title, start: { epic.repair(k) }, pause: { epic.pause(k) }, state: { switch epic.downloads[k]?.state { case nil: return .none; case .paused?: return .paused; case .failed?: return .failed; default: return .running } }))
-        }
-        let gog = GOGLibrary.shared
-        for (k, g) in gog.installed.sorted(by: { $0.value.title < $1.value.title }) {
-            out.append(Item(id: "gog-\(k)", title: g.title, start: { gog.repair(k) }, pause: { gog.pause(k) }, state: { switch gog.downloads[k]?.state { case nil: return .none; case .paused?: return .paused; case .failed?: return .failed; default: return .running } }))
-        }
-        let ea = EALibrary.shared
-        for (k, g) in ea.installed.sorted(by: { $0.value.title < $1.value.title }) {
-            out.append(Item(id: "ea-\(k)", title: g.title, start: { ea.repair(k) }, pause: { ea.pause(k) }, state: { switch ea.downloads[k]?.state { case nil: return .none; case .paused?: return .paused; case .failed?: return .failed; default: return .running } }))
-        }
-        let amazon = AmazonLibrary.shared
-        for (k, g) in amazon.installed.sorted(by: { $0.value.title < $1.value.title }) {
-            out.append(Item(id: "amazon-\(k)", title: g.title, start: { amazon.repair(k) }, pause: { amazon.pause(k) }, state: { switch amazon.downloads[k]?.state { case nil: return .none; case .paused?: return .paused; case .failed?: return .failed; default: return .running } }))
         }
         return out
     }

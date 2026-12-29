@@ -90,16 +90,10 @@ enum StoreArt {
         return UIImage(contentsOfFile: url.path)
     }
 
-    /// Microsoft's and Amazon's logos are not in the app (Simple Icons leaves them out as too protected): the picture of the company's own app
-    /// on Apple's App Store, fetched once and kept. Xbox: the Xbox app. Amazon Games: Luna Controller (a gamepad), as Amazon
-    /// has no Amazon Games app there and Luna is where that library's games are claimed.
-    static func appStoreApp(_ store: NewLookStore) -> (id: Int, bundleID: String)? {
-        switch store {
-        case .xbox: return (736179781, "com.microsoft.smartglass")
-        case .amazon: return (1528364633, "com.amazon.peripherals.controller")
-        default: return nil
-        }
-    }
+    /// A store's logo that is not in the app (Simple Icons leaves some out as too protected): the picture of
+    /// the company's own app on Apple's App Store, fetched once and kept. Madeira's stores all have their
+    /// icon bundled, so there is nothing to fetch.
+    static func appStoreApp(_ store: NewLookStore) -> (id: Int, bundleID: String)? { nil }
     static func appStoreIcon(_ store: NewLookStore) async -> UIImage? {
         guard on, let wanted = appStoreApp(store) else { return nil }
         let file = LibraryCoverCache.folder.deletingLastPathComponent().appendingPathComponent("madeira-store-icon-\(store.rawValue).jpg")

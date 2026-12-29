@@ -11,9 +11,9 @@
 #include "Winios/WiniosPadRumble.h"
 // Steam content decoders (liblzma shim, zstd decoder, zip chunks), used by the owned library's downloads.
 #import "SwiftSteam/lzma_shim.h"
-// itch.io .7z downloads (ItchArchive.swift): a streaming 7z reader over liblzma and zlib.
-#import "SwiftItch/itch_7z.h"
 // wcp-import: .wcp (xz tar) unpack and DLL kind (SwiftWCP/wcp_untar.c).
+// Zip and 7z unpacking for mods and game import (SwiftItch/ItchArchive.swift): a streaming 7z reader over liblzma and zlib.
+#import "SwiftItch/itch_7z.h"
 #import "SwiftWCP/wcp_untar.h"
 // On-device remote pairing for Built-in StikJIT (build/rppairing-ios, JITPairing.swift).
 #import "MadeiraRPPairing.h"

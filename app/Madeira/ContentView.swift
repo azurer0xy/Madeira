@@ -2773,11 +2773,6 @@ struct ContentView: View {
         .sheet(item: $devSheet) { sheet in
             switch sheet {
             case .steamSignIn: SteamSignInView()
-            case .gogSignIn: GOGSignInView()
-            case .epicSignIn: EpicSignInView()
-            case .eaSignIn: EASignInView()
-            case .amazonSignIn: AmazonSignInView()
-            case .xboxSignIn: XboxSignInView()
             case .dock: MadeiraDockView { startDock($0, compactPool: $1) }
             case .allSettings: AllSettingsView()
             case .storageDelete: EmptyView()
@@ -3195,11 +3190,7 @@ struct ContentView: View {
             // The same check as Play on the game's page (LibraryDetail.start).
             if StartStopClean.on, entry.steamAppID.map({ SteamOwnedLibrary.shared.downloads[$0] != nil
                 || Hunt2HeldStart.on && StoreDownloadSafe.on && SteamOwnedLibrary.shared.hasPartialDownload($0) }) == true   // (hunt2-held-start)
-                || entry.epicAppName.map({ EpicLibrary.shared.downloads[$0] != nil || EpicLibrary.shared.updateUnfinished($0) }) == true
-                || entry.gogProductID.map({ GOGLibrary.shared.downloads[$0] != nil || GOGLibrary.shared.updateUnfinished($0) }) == true
-                || entry.eaOfferID.map({ EALibrary.shared.downloads[$0] != nil || EALibrary.shared.updateUnfinished($0) }) == true
-                || entry.amazonProductID.map({ AmazonLibrary.shared.downloads[$0] != nil }) == true
-                || entry.itchGameID.map({ ItchLibrary.shared.downloads[$0] != nil }) == true {
+                {
                 LogStore.shared.log("[shortcut] \(exe) has an unfinished download: not started", level: .error)
                 library.error = L("This game's download has not finished. Resume it and wait for it to complete before playing.")
                 return
@@ -3475,47 +3466,11 @@ struct ContentView: View {
     /// guest, its own Linux prefix is used, and it starts with its anti-cheat
     /// (LibraryEntry.wineLinuxEpicProgram). Only Epic games for now.
     private func startWineLinuxEntry(_ entry: LibraryEntry) {
-        // (engine-choice) GOG, itch.io and Amazon games start like a game added by hand: no store sign-in is needed.
-        if entry.isAddedByHand || entry.gogProductID != nil || entry.itchGameID != nil || entry.amazonProductID != nil { startWineLinuxCustomEntry(entry); return }
-        if entry.eaOfferID != nil { startWineLinuxEAEntry(entry); return }
+        // A game Madeira did not buy starts like a game added by hand: no store sign-in is needed.
+        if entry.isAddedByHand || entry.gogProductID != nil || entry.itchGameID != nil || entry.amazonProductID != nil
+            || entry.eaOfferID != nil || entry.epicAppName != nil { startWineLinuxCustomEntry(entry); return }
         if ObeliskLinuxSteam.handles(entry.steamAppID) { startWineLinuxSteamEntry(entry); return }   // (linux-steam-start)
-        guard let app = entry.epicAppName, let record = EpicLibrary.shared.installed[app] else {
-            library.error = "Wine Linux can't start this game yet. Set Engine back to Automatic."; return
-        }
-        guard !record.requiresOwnershipToken else {
-            library.error = "This Epic game needs an ownership token, which Wine Linux does not pass yet."; return
-        }
-        let size = ResolutionChoices.resolve(entry.resolution).split(separator: "x").compactMap { Int($0) }
-        // (linux-noeac) env.MADEIRA_LINUX_NOEAC = 1 in this game's own config: start the game's official
-        // no-anti-cheat program (LibraryEntry.epicAntiCheatOffProgram, offline modes only) in the folder of
-        // the Wine Linux program, instead of the program that starts Easy Anti-Cheat. For players whose
-        // device cannot give EAC its address range (no extended virtual addressing). Off by default.
-        var program = LibraryEntry.wineLinuxEpicProgram[app] ?? record.launchExe
-        if let noEac = MadeiraConfig.parse((entry.gameConfigText ?? "") + "\n" + GameProfile(windowsPath: entry.windowsPath).text)["env.MADEIRA_LINUX_NOEAC"],
-           !["", "0", "off", "no", "false"].contains(noEac.trimmingCharacters(in: .whitespaces).lowercased()),
-           let offProgram = LibraryEntry.epicAntiCheatOffProgram[app] {
-            let folder = (program as NSString).deletingLastPathComponent
-            program = folder.isEmpty ? offProgram : folder + "/" + offProgram
-            logStore.log("[linux-noeac] \(app): starting \(program) (no anti-cheat, offline modes only); off: env.MADEIRA_LINUX_NOEAC = 0")
-        }
-        var game = ObeliskLinuxGame(
-            key: app, title: entry.title,
-            folder: LibraryModel.drive.appendingPathComponent(record.folder, isDirectory: true),
-            program: program,
-            arguments: [], width: size.count == 2 ? size[0] : 1280, height: size.count == 2 ? size[1] : 720,
-            arenaMB: 768)
-        if let problem = ObeliskLinuxSession.missing(for: game) { library.error = problem; return }
-        logStore.log("[obelisk-linux] play \(app) program=\(game.program)")
-        Task { @MainActor in
-            do {
-                game.arguments = try await EpicLibrary.shared.launchArgumentList(appName: app)
-            } catch {
-                library.error = "Epic sign-in arguments failed: \(error.localizedDescription)"; return
-            }
-            ObeliskLinuxSession.shared.startGame(game, entry: entry)
-            game.arguments = []
-            if !ObeliskLinuxSession.shared.running { library.error = ObeliskLinuxSession.shared.status }
-        }
+        library.error = "Wine Linux can't start this game yet. Set Engine back to Automatic."; return
     }
 
     /// Local test build: a game added by hand under Wine Linux. Its top folder under drive_c is
@@ -3539,50 +3494,6 @@ struct ContentView: View {
         if !ObeliskLinuxSession.shared.running { library.error = ObeliskLinuxSession.shared.status }
     }
 
-    /// Local test build: an EA game under Wine Linux. EALibrary.prepareLaunch does what it does for
-    /// Wine iOS (licence for this machine, sign-in, the EA app's environment, the local service on
-    /// 127.0.0.1, which the guest's loopback reaches); the guest then gets that environment, the
-    /// licences, the EA registry keys and its install folder linked at its drive_c path.
-    /// Unverified: the licence is bound to the hardware Madeira's Wine iOS reports.
-    private func startWineLinuxEAEntry(_ entry: LibraryEntry) {
-        guard let id = entry.eaOfferID, let record = EALibrary.shared.installed[id] else {
-            library.error = "This EA game is not installed."; return
-        }
-        Task { @MainActor in
-            do { try await EALibrary.shared.prepareLaunch(entry) } catch {
-                library.error = "This EA game could not be prepared: \(error.localizedDescription)"; return
-            }
-            var environment: [String: String] = [:]
-            for name in EALibrary.environmentNames { if let value = getenv(name) { environment[name] = String(cString: value) } }
-            let installPath = record.windowsInstallPath.replacingOccurrences(of: "\\", with: "\\\\") + "\\\\"
-            var registry = "REGEDIT4\r\n\r\n"
-            registry += "[HKEY_LOCAL_MACHINE\\Software\\Electronic Arts\\EA Desktop]\r\n\"InstallSuccessful\"=\"true\"\r\n\r\n"
-            registry += "[HKEY_LOCAL_MACHINE\\Software\\Electronic Arts\\Origin]\r\n\"InstallSuccessful\"=\"true\"\r\n"
-            registry += "\"ClientPath\"=\"C:\\\\Windows\\\\System32\\\\conhost.exe\"\r\n\r\n"
-            if let key = record.registryKey, let name = record.registryValue, !key.isEmpty {
-                registry += "[HKEY_LOCAL_MACHINE\\\(key)]\r\n\"\(name)\"=\"\(installPath)\"\r\n\r\n"
-                registry += "[HKEY_LOCAL_MACHINE\\Software\\WOW6432Node\\\(key.lowercased().hasPrefix("software\\") ? String(key.dropFirst(9)) : key)]\r\n\"\(name)\"=\"\(installPath)\"\r\n\r\n"
-            }
-            let size = ResolutionChoices.resolve(entry.resolution).split(separator: "x").compactMap { Int($0) }
-            var game = ObeliskLinuxGame(
-                key: "ea-" + EALibrary.safeName(id), title: entry.title,
-                folder: LibraryModel.drive.appendingPathComponent(record.folder, isDirectory: true),
-                program: record.launchExe,
-                arguments: Self.splitLinuxArguments(record.arguments + " " + entry.arguments),
-                width: size.count == 2 ? size[0] : 1280, height: size.count == 2 ? size[1] : 720,
-                arenaMB: 768)
-            game.environment = environment
-            game.registry = registry
-            game.licenseFolder = LibraryModel.drive.appendingPathComponent(EALicense.relativeFolder, isDirectory: true)
-            game.driveCLink = record.folder
-            if let problem = ObeliskLinuxSession.missing(for: game) { library.error = problem; return }
-            logStore.log("[obelisk-linux] play EA \(id) folder=\(record.folder) program=\(record.launchExe) env=\(environment.count)")
-            ObeliskLinuxSession.shared.startGame(game, entry: entry)
-            game.environment = [:]
-            if !ObeliskLinuxSession.shared.running { library.error = ObeliskLinuxSession.shared.status }
-        }
-    }
-
     private static func splitLinuxArguments(_ line: String) -> [String] {
         var out: [String] = [], current = "", quoted = false, started = false
         for c in line {
@@ -3595,22 +3506,10 @@ struct ContentView: View {
     }
 
     /// The rest of Play, with JIT on: checks the entry's launch profile and starts it.
-    /// An Epic game first gets Epic's sign-in arguments with a fresh one-use code
-    /// (EpicLibrary.launchArguments), for this launch only. An EA game first gets its
-    /// licence, the EA app's environment and Madeira's stand-in for the EA app's local
-    /// service (EALibrary.prepareLaunch); every other launch starts without that environment.
-    private func startLibraryEntry(_ entry: LibraryEntry, epicReady: Bool = false, eaReady: Bool = false, xboxReady: Bool = false) {
+    private func startLibraryEntry(_ entry: LibraryEntry) {
         // A store's sign-in or licence takes a while, and another Play may have started a game meanwhile.
         guard !StartStopClean.on || library.current == nil && wine_process_is_running() == 0 && wineserver_is_running() == 0 else {
             LogStore.shared.log("[launch-preflight] \(entry.title) not started: a game already started while it was getting ready")
-            return
-        }
-        guard !EpicCloud.shared.isBusy else {
-            library.error = "Wait for Epic Cloud save sync to finish before starting a game."
-            return
-        }
-        guard !GOGCloud.shared.isBusy else {
-            library.error = "Wait for GOG cloud save sync to finish before starting a game."
             return
         }
         // A move may have begun while the start waited for JIT or a drive.
@@ -3619,87 +3518,33 @@ struct ContentView: View {
             library.error = L("This game is being moved. Play it when the move has finished.")
             return
         }
-        // [fixed-base-check] Before any store sign-in is asked for this start.
-        if !epicReady, !eaReady {
+        // [fixed-base-check] Before the game's files are checked.
+        do {
             let program = StikJITHelper.fixedBaseProgram(at: LibraryModel.drive.appendingPathComponent(entry.relativePath))
             // [epic-exe-window] nil again for every other start.
             StikJITHelper.epicFixedBase = entry.epicParent == nil ? nil : program
             if let program, library.holdForFixedBase(entry, programs: [program], dock: false) { return }
         }
-        if entry.eaOfferID == nil { EALibrary.clearEnvironment() }
-        if entry.xboxProductID == nil { XboxLibrary.clearEnvironment() } else { XboxLibrary.shared.prepareLaunch(entry) }
-        // xbox-launch-unlock: an Xbox game's licence is checked with the player's Xbox account on every Play,
-        // and only then are its encrypted files unlocked for this session (XboxLibrary.unlockForLaunch).
-        if let product = entry.xboxProductID, !xboxReady {
-            Task { @MainActor in
-                do {
-                    try await XboxLibrary.shared.unlockForLaunch(entry)
-                    startLibraryEntry(entry, epicReady: epicReady, eaReady: eaReady, xboxReady: true)
-                } catch {
-                    LogStore.shared.log("[xbox-launch] product=\(product) not started: \(error.localizedDescription)", level: .error)
-                    library.error = "This Xbox game was not started because its licence could not be checked with your Xbox account: \(error.localizedDescription)"
-                }
-            }
-            return
-        }
-        if let offer = entry.eaOfferID, !eaReady {
-            Task { @MainActor in
-                do {
-                    try await EALibrary.shared.prepareLaunch(entry)
-                    startLibraryEntry(entry, epicReady: epicReady, eaReady: true, xboxReady: xboxReady)
-                } catch {
-                    LogStore.shared.log("[ea-launch] offer=\(offer) not started: \(error.localizedDescription)", level: .error)
-                    library.error = "This EA game could not be prepared: \(error.localizedDescription)"
-                }
-            }
-            return
-        }
-        if let app = entry.epicAppName, !epicReady {
-            Task { @MainActor in
-                do {
-                    let arguments = try await EpicLibrary.shared.launchArguments(appName: app)
-                    LibraryEntry.setTransientArguments(arguments, for: entry.id)
-                    startLibraryEntry(entry, epicReady: true, xboxReady: xboxReady)
-                } catch {
-                    LogStore.shared.log("[epic-launch] app=\(app) not started: no sign-in arguments", level: .error)
-                    library.error = "This Epic game could not get its sign-in from Epic: \(error.localizedDescription)"
-                }
-            }
-            return
-        }
-        guard jitReadyForLaunch(inLibrary: true, entry: entry.id, then: {
-            // JIT can take longer than an unlocked Xbox game stays unlocked without a session (2 minutes).
-            startLibraryEntry(asStored(entry), epicReady: true, eaReady: true, xboxReady: XboxLibrary.shared.isUnlocked(entry))
-        }) else { return }
+        guard jitReadyForLaunch(inLibrary: true, entry: entry.id, then: { startLibraryEntry(asStored(entry)) }) else { return }
         // ml2021: Big Picture's batch exists only once written; the preflight checks the file.
         if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch() {
             library.error = "Big Picture needs Madeira Dock's Steam components (Settings › Steam) to start from."
             return
         }
-        // A GOG game's install-script registry values (The Witcher's launcher needs its
-        // InstallFolder), for its own entry or a program added from its folder.
-        GOGLibrary.shared.writeInstallScriptRegistry(for: entry)
         // madeira-rockstar-pipe: the Rockstar launcher's service wait (Epic and other library copies of Rockstar games); off unless the game's list sets it.
         RockstarPipeTimeout.write(prefix: MadeiraDock.prefix, gameConfig: GameProfile(windowsPath: entry.windowsPath).text, label: "library=\(entry.id)")
         // madeira-ue-ini-seed: an Unreal game's Engine.ini [SystemSettings]; off unless the game's config sets it.
         UnrealIniSeed.write(prefix: MadeiraDock.prefix, gameConfig: GameProfile(windowsPath: entry.windowsPath).text, label: "library=\(entry.id)",
                             game: entry.windowsPath.split(separator: "\\").last.map(String.init) ?? "")
-        if entry.gogProductID != nil {
-            // A GOG game: its redistributable installers still to run, before the game
-            // (from the services batch), and GOG's game services while it runs.
-            LibraryEntry.setGOGSetup(GOGLibrary.shared.setupBatch(for: entry), for: entry.id)
-            GOGGalaxy.shared.prepare(entry)
-        }
         // (physx-parts) NVIDIA's PhysX installers before the game, once per prefix, only when the game's own config
         // has env.MADEIRA_PHYSX = 1 or env.MADEIRA_PHYSX_LEGACY = 1 (both OFF by default). Without the lines nothing changes.
         do {
-            let gogLines = entry.gogProductID != nil ? LibraryEntry.gogSetup(for: entry.id) : nil
             if let physx = PhysXInstaller.setupBatch(gameConfig: GameProfile(windowsPath: entry.windowsPath).text, drive: LibraryModel.drive,
                                                      hasMsiexec: DockInstallers.bundleHasMsiexec,
                                                      log: { LogStore.shared.log("[physx-parts] library=\(entry.id) " + $0) }) {
-                LibraryEntry.setGOGSetup([gogLines, physx].compactMap { $0 }.joined(separator: "\r\n"), for: entry.id)
-            } else if entry.gogProductID == nil, LibraryEntry.gogSetup(for: entry.id) != nil {
-                LibraryEntry.setGOGSetup(nil, for: entry.id)   // PhysX lines of an earlier start of this entry
+                LibraryEntry.setRedistSetup(physx, for: entry.id)
+            } else if LibraryEntry.redistSetup(for: entry.id) != nil {
+                LibraryEntry.setRedistSetup(nil, for: entry.id)   // PhysX lines of an earlier start of this entry
             }
         }
         do { if entry.desktop != true { _ = try LibraryModel.executable(entry.launchRelativePath) }; try entry.validate() }
@@ -3707,14 +3552,12 @@ struct ContentView: View {
             LibraryEntry.setTransientArguments(nil, for: entry.id)
             library.error = error.localizedDescription
             logStore.log("[launch-preflight] profile validation failed: \(error.localizedDescription)", level: .error)
-            GOGGalaxy.shared.stop()
             return
         }
         // launchArguments carries the whole ml1163 command (explorer's /desktop=, the quoted
         // program, its arguments); validate() and the bridge's tokenizer take 4 KB.
         guard entry.launchWindowsPath.utf8.count < 1024, entry.launchArguments.utf8.count < 4096 else {
             LibraryEntry.setTransientArguments(nil, for: entry.id)
-            GOGGalaxy.shared.stop()
             library.error = "The executable path or launch arguments are too long."; return
         }
         entry.configureLaunch()
@@ -3795,11 +3638,6 @@ struct ContentView: View {
         // Steam downloads wait for the session, and the app's own Steam connection closes
         // before Valve's client signs in with the same account (SteamOwnedLibrary).
         SteamOwnedLibrary.shared.sessionChanged(active: true)
-        GOGLibrary.shared.sessionChanged(active: true)
-        ItchLibrary.shared.sessionChanged(active: true)
-        EpicLibrary.shared.sessionChanged(active: true)
-        EALibrary.shared.sessionChanged(active: true)
-        AmazonLibrary.shared.sessionChanged(active: true)
         /* ml1095: one config file. Written once from any legacy madeira-*.txt. */
         MadeiraConfig.migrateLegacy { self.logStore.log($0) }
         MadeiraConfig.deleteLegacyFiles { self.logStore.log($0) }   /* ml1096: the old files go once the cfg exists */

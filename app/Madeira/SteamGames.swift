@@ -564,30 +564,6 @@ struct SteamGamesSection: View {
         if SteamOwnedLibrary.enabled && SteamOwnedLibrary.shared.signedIn {
             await SteamOwnedLibrary.shared.refreshLibrary(interactive: true)
         }
-        // The GOG section refreshes with the same pull (GOGGames.swift).
-        if GOGLibrary.enabled && GOGLibrary.shared.signedIn {
-            await GOGLibrary.shared.refreshLibrary(interactive: true)
-        }
-        // The itch.io section refreshes with the same pull (ItchGames.swift).
-        if ItchLibrary.enabled && ItchLibrary.shared.signedIn {
-            await ItchLibrary.shared.refreshLibrary(interactive: true)
-        }
-        // The Epic Games section refreshes with the same pull (EpicGames.swift).
-        if EpicLibrary.enabled && EpicLibrary.shared.signedIn {
-            await EpicLibrary.shared.refreshLibrary(interactive: true)
-        }
-        // The EA app section refreshes with the same pull (EAGames.swift).
-        if EALibrary.enabled && EALibrary.shared.signedIn {
-            await EALibrary.shared.refreshLibrary(interactive: true)
-        }
-        // The Amazon Games section refreshes with the same pull (AmazonGames.swift).
-        if AmazonLibrary.enabled && AmazonLibrary.shared.signedIn {
-            await AmazonLibrary.shared.refreshLibrary(interactive: true)
-        }
-        // The Xbox section refreshes with the same pull (XboxGames.swift).
-        if XboxLibrary.enabled && XboxLibrary.shared.signedIn {
-            await XboxLibrary.shared.refreshLibrary(interactive: true)
-        }
     }
 
     /// Sort by data from the Steam games' library entries.

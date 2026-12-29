@@ -1339,20 +1339,97 @@ struct DXNativesSettingsSection: View {
 
 // (physx-parts) A Windows PC that has ever had a GeForce driver or a PhysX game has NVIDIA's PhysX System
 // Software: PhysXLoader.dll and the engine DLLs under Program Files (x86)\NVIDIA Corporation\PhysX, found
-// through the registry. A Steam game gets it from its install scripts (DockInstallers) and a GOG game from
-// GOG's redistributables (GOGSetup); a game from anywhere else has nothing, and stops with PhysXLoader.dll
+// through the registry. A Steam game gets it from its install scripts (DockInstallers); a game from
+// anywhere else has nothing, and stops with PhysXLoader.dll
 // missing or a "general protection fault". Nothing is bundled: Settings > Runtimes downloads NVIDIA's own
 // two installers from NVIDIA's download server, checks each one's size and SHA-256, and keeps them in
 // Documents/physx. They are run ONLY for a game whose own config has
 //     env.MADEIRA_PHYSX = 1          (System Software 9.21.0713: PhysX SDK 2.7.1, 2.7.3 to 2.8.4, 3.x), or
 //     env.MADEIRA_PHYSX_LEGACY = 1   (Legacy 9.13.0604: SDK 2.7.0 and older, 2.7.2: games up to about 2007)
-// once per prefix, silently, before the game, by the same batch lines GOG's installers use (GOGSetup.batchLines,
-// result files in C:\madeira-games\gog-setup; a failed installer is not run again until "Run again" in Settings).
+// once per prefix, silently, before the game, by the batch lines RedistSetup builds
+// (result files in C:\madeira-games\gog-setup, where GOG's installers kept theirs; a failed
+// installer is not run again until "Run again" in Settings).
 // The Settings row is shown unless env.MADEIRA_PHYSX_ROW = 0 (madeira.cfg). Log tag: [physx-parts].
+
+/// (physx-parts) Runs a redistributable's installer once per prefix: its exit code goes in
+/// `resultFolder\<id>.result`, and the batch stops re-running an installer whose file is there.
+/// Results stay in C:\madeira-games\gog-setup, the folder GOG's redistributables used, so a
+/// prefix that already has one does not run its installer again.
+struct RedistProgram: Codable, Equatable, Sendable {
+    var id: String
+    var name: String
+    /// Relative to the game's folder, "/" separators.
+    var executable: String
+    var arguments: String
+}
+
+enum RedistSetup {
+    static let resultFolder = "C:\\madeira-games\\gog-setup"
+
+    /// A file name from an id: letters, digits, "-", "_" and "." only.
+    static func safeID(_ id: String) -> String {
+        String(id.map { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) ? $0 : "_" }).lowercased()
+    }
+
+    static func resultPath(_ id: String) -> String { resultFolder + "\\" + safeID(id) + ".result" }
+
+    enum State: Equatable { case pending, done, failed(Int) }
+
+    /// What the result file of `id` says: not run yet, done, or the installer's failing exit code.
+    /// 3010 and 1641 (a restart wanted) count as done, as Windows Installer means them.
+    static func state(_ id: String, drive: URL) -> State {
+        guard let url = hostURL(resultPath(id), drive: drive),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return .pending }
+        let code = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
+        return [0, 3010, 1641].contains(code) ? .done : .failed(code)
+    }
+
+    /// Forgets the results of `ids`, so the next start runs those installers again ("Run again").
+    static func forget(_ ids: [String], drive: URL) {
+        for id in ids { if let url = hostURL(resultPath(id), drive: drive) { try? FileManager.default.removeItem(at: url) } }
+    }
+
+    static func hostURL(_ windowsPath: String, drive: URL) -> URL? {
+        guard windowsPath.uppercased().hasPrefix("C:\\") else { return nil }
+        return windowsPath.dropFirst(3).split(separator: "\\").reduce(drive) { $0.appendingPathComponent(String($1)) }
+    }
+
+    /// The batch lines that run the installers not yet run in this prefix, each from its own folder,
+    /// recording its exit code; empty when every one has run (or failed: a failed installer is not
+    /// retried at every start, only after "Run again"). The game starts after them whatever their
+    /// results. `folder` is the installers' folder as a C:\ path. '%' is doubled because cmd expands
+    /// it in a batch file.
+    static func batchLines(_ programs: [RedistProgram], folder: String, drive: URL) -> [String] {
+        func text(_ s: String) -> String {
+            s.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "%", with: "%%")
+        }
+        let pending = programs.filter { state($0.id, drive: drive) == .pending && !$0.executable.contains("\"") }
+        guard !pending.isEmpty else { return [] }
+        var lines = ["if not exist \"\(resultFolder)\" mkdir \"\(resultFolder)\""]
+        for (index, program) in pending.enumerated() {
+            let exe = folder + "\\" + program.executable.replacingOccurrences(of: "/", with: "\\")
+            let dir = LibraryEntry.folder(of: exe)
+            let result = resultPath(program.id)
+            let label = "redistsetup\(index + 1)"
+            lines.append("if exist \"\(result)\" goto \(label)")
+            lines.append("echo [redist] running \(text(program.name.replacingOccurrences(of: "\"", with: "")))")
+            lines.append("pushd \"\(text(dir))\"")
+            let command = exe.lowercased().hasSuffix(".msi")
+                ? "C:\\windows\\system32\\msiexec.exe /i \"\(text(exe))\""
+                : "\"\(text(exe))\""
+            lines.append(program.arguments.isEmpty ? command : command + " " + text(program.arguments))
+            // The redirect first: "echo 0> file" would redirect handle 0 instead of writing 0.
+            lines.append(">\"\(result)\" echo %ERRORLEVEL%")
+            lines.append("popd")
+            lines.append(":\(label)")
+        }
+        return lines
+    }
+}
 
 enum PhysXPin {
     struct Package: Sendable {
-        let id: String          // the result file's name (GOGSetup.resultPath)
+        let id: String          // the result file's name (RedistSetup.resultPath)
         let name: String
         let fileName: String
         let url: URL
@@ -1403,23 +1480,22 @@ enum PhysXInstaller {
     }
 
     /// The batch lines that install what the game's config asks for and this prefix does not have yet, or nil.
-    /// The lines are GOGSetup's, with their labels renamed so a GOG game's own lines can stand beside them.
     /// `log` gets one line for each thing left out, so a missing download is said, not silent.
     static func setupBatch(gameConfig: String, drive: URL, hasMsiexec: Bool, log: (String) -> Void) -> String? {
         let asked = wanted(gameConfig: gameConfig)
         guard !asked.isEmpty else { return nil }
-        var programs: [GOGSetupProgram] = []
+        var programs: [RedistProgram] = []
         for package in asked {
-            guard GOGSetup.state(package.id, drive: drive) == .pending else { continue }   // done, or failed once: not again
+            guard RedistSetup.state(package.id, drive: drive) == .pending else { continue }   // done, or failed once: not again
             guard kept(package) else { log("\(package.switchName) = 1 but \(package.fileName) is not downloaded (Settings > Runtimes > PhysX)"); continue }
             if package.isPackage && !hasMsiexec { log("\(package.fileName) needs Windows Installer (msiexec.exe), which this build does not carry"); continue }
             guard place(package, drive: drive) else { log("could not place \(package.fileName) in \(windowsFolder)"); continue }
-            programs.append(GOGSetupProgram(id: package.id, name: package.name, executable: package.fileName, arguments: package.arguments))
+            programs.append(RedistProgram(id: package.id, name: package.name, executable: package.fileName, arguments: package.arguments))
         }
-        let lines = GOGSetup.batchLines(programs, folder: windowsFolder, drive: drive)
+        let lines = RedistSetup.batchLines(programs, folder: windowsFolder, drive: drive)
         guard !lines.isEmpty else { return nil }
         log("this start runs \(programs.map(\.executable).joined(separator: ", "))")
-        return lines.map { $0.replacingOccurrences(of: "gogsetup", with: "physxsetup") }.joined(separator: "\r\n")
+        return lines.map { $0.replacingOccurrences(of: "redistsetup", with: "physxsetup") }.joined(separator: "\r\n")
     }
 
     /// The installer inside drive_c: a hard link to the kept file where the volume allows it, else a copy.
@@ -1507,7 +1583,7 @@ enum PhysXInstaller {
     /// Forgets that the installers ran (or failed) in this prefix: the next start of a game with the line runs them again.
     func runAgain() {
         guard wine_process_is_running() == 0, wineserver_is_running() == 0 else { error = "A session is running. Try again when it has ended."; return }
-        GOGSetup.forget(PhysXPin.all.map(\.id), drive: LibraryModel.drive)
+        RedistSetup.forget(PhysXPin.all.map(\.id), drive: LibraryModel.drive)
         log("results forgotten; the installers run again at the next start of a game with the line")
     }
 

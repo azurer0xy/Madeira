@@ -45,7 +45,7 @@ import UniformTypeIdentifiers
     private var unreadable = false
 
     private static var file: URL { LibraryModel.documents.appendingPathComponent("madeira-imports.json") }
-    private var busy: Bool { ItchLibrary.shared.sessionRunning }
+    private var busy: Bool { LibraryModel.shared.current != nil || wine_process_is_running() != 0 || wineserver_is_running() != 0 }
 
     private init() {
         if let data = try? Data(contentsOf: Self.file) {
@@ -172,7 +172,7 @@ import UniformTypeIdentifiers
                 let games = try ExternalDrives.nativeURL(job.games, write: true)
                 try FileManager.default.createDirectory(at: games, withIntermediateDirectories: true)
                 let importer = GameImporter(source: source, stage: Self.stage(job, games: games), games: games, folder: job.folder,
-                                            freeSpace: { ItchLibrary.freeSpace(at: $0) })
+                                            freeSpace: { LibraryModel.freeSpace(at: $0) })
                 var shown = Date.distantPast
                 let final = try importer.run { done, total in
                     guard Date().timeIntervalSince(shown) >= 0.3 else { return }
@@ -212,7 +212,7 @@ import UniformTypeIdentifiers
     private func finish(_ id: UUID, at folder: URL) {
         guard let i = index(id) else { return }
         jobs[i].state = .done; jobs[i].error = nil
-        guard let program = ItchProgram.find(in: folder, title: jobs[i].folder),
+        guard let program = GameImportProgram.find(in: folder, title: jobs[i].folder),
               var entry = try? LibraryModel.inspect(folder.appendingPathComponent(program)) else { return }
         if let known = LibraryModel.shared.entries.first(where: { $0.relativePath.caseInsensitiveCompare(entry.relativePath) == .orderedSame }) {
             jobs[i].entry = known.id

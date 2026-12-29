@@ -94,31 +94,21 @@ import SwiftUI
 
     // MARK: Candidates (memory only)
 
-    /// A game installed by a store's own launcher record (Epic, GOG, itch.io, EA, Amazon, Xbox, Game Jolt): moving its
-    /// folder would leave that record pointing at the old place, so these stay out of a batch, and
+    /// A game Madeira downloaded through a store's own record: moving its folder would leave
+    /// that record pointing at the old place, so these stay out of a batch, and
     /// (move-store-games) their page has no Move to. Off for the page: env.MADEIRA_MOVE_STORE_GUARD = 0.
     static func movable(_ entry: LibraryEntry) -> Bool { !(MadeiraConfig.flag("MADEIRA_MOVE_STORE_GUARD") && storeManaged(entry)) }
     private static func storeManaged(_ entry: LibraryEntry) -> Bool {
-        if let id = entry.epicAppName, EpicLibrary.shared.installed[id] != nil { return true }
-        if let id = entry.gogProductID, GOGLibrary.shared.installed[id] != nil { return true }
-        if let id = entry.itchGameID, ItchLibrary.shared.installed[id] != nil { return true }
-        if let id = entry.eaOfferID, EALibrary.shared.installed[id] != nil { return true }
-        if let id = entry.amazonProductID, AmazonLibrary.shared.installed[id] != nil { return true }
-        if let id = entry.xboxProductID, XboxLibrary.shared.installed[id] != nil { return true }
-        if GameJoltLibrary.shared.installed.values.contains(where: { $0.programPath == entry.relativePath }) { return true }
-        return false
+        // A game Madeira no longer has a store record for (an old Epic, GOG, itch.io, EA, Amazon or
+        // Xbox install) moves like a program added by hand.
+        guard let id = entry.steamAppID else { return false }
+        return SteamInstallPaths.isManaged(library: SteamGamesModel.shared.games.first(where: { $0.id == id })?.library ?? "")
     }
-    /// (move-safe) The install folders that the stores keep a note of: a program added by hand never takes one along.
+    /// (move-safe) The install folders that a store keeps a note of: a program added by hand never takes one along.
     static var storeFolders: [String] {
         guard MadeiraConfig.flag("MADEIRA_MOVE_STORE_GUARD") else { return [] }
-        var folders = EpicLibrary.shared.installed.values.map(\.folder)
-        folders += GOGLibrary.shared.installed.values.map(\.folder)
-        folders += EALibrary.shared.installed.values.map(\.folder)
-        folders += AmazonLibrary.shared.installed.values.map(\.folder)
-        folders += ItchLibrary.shared.installed.values.map(\.folder)
-        folders += GameJoltLibrary.shared.installed.values.map(\.folder)
-        folders += XboxLibrary.shared.installed.values.map(\.folder)
-        return folders
+        // Madeira installs games only through Steam, whose libraries the mover already keeps out.
+        return []
     }
 
     /// `env.MADEIRA_BATCH_MOVE_FULL_LIST = 0` brings back the old list (library entries only).

@@ -1563,11 +1563,6 @@ extension LibraryEntry {
         if let appID = steamAppID, !Self.wineLinuxSteamApps.contains(appID) {
             return L("Steam games start through Madeira Dock, which runs only on Wine iOS, so Wine Linux can't start this game yet.")
         }
-        if let app = epicAppName {
-            guard let record = EpicLibrary.shared.installed[app] else { return L("Install the game first to choose its engine.") }
-            if record.requiresOwnershipToken { return L("Epic asks this game for an ownership check that Wine Linux can't pass on yet.") }
-        }
-        if let offer = eaOfferID, EALibrary.shared.installed[offer] == nil { return L("Install the game first to choose its engine.") }
         // The bundled Linux Wine has x86_64-windows only (no i386-windows), so a 32-bit program cannot load.
         if bits == 32 { return L("This is a 32-bit game. Wine Linux in this Madeira runs 64-bit games only.") }
         if steamAppID == nil, epicAppName == nil, eaOfferID == nil, wineLinuxCustomFolderAndProgram == nil {
@@ -1578,10 +1573,17 @@ extension LibraryEntry {
         }
         return nil
     }
+    /// A store id made safe for a folder name (an old EA game's prefix key).
+    nonisolated static func safePrefixName(_ text: String) -> String {
+        let banned = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
+        let cleaned = String(text.unicodeScalars.map { banned.contains($0) ? "_" : Character($0) })
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespaces))
+        return cleaned.isEmpty ? "game" : String(cleaned.prefix(120))
+    }
     /// The Linux prefix this game uses (ContentView's start functions).
     var wineLinuxPrefixKey: String {
         if let app = epicAppName { return app }
-        if let offer = eaOfferID { return "ea-" + EALibrary.safeName(offer) }
+        if let offer = eaOfferID { return "ea-" + Self.safePrefixName(offer) }
         if let appID = steamAppID { return "steam-\(appID)" }
         return wineLinuxCustomKey
     }

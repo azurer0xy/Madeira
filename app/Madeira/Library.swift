@@ -7,6 +7,7 @@ import CoreImage
 import ImageIO
 import Combine
 import Metal
+import CryptoKit
 
 /// A text that is built in code (a note, a picker title, a status or an error) in the
 /// device's language, from Localizable.xcstrings; English when the catalog lacks it.
@@ -445,26 +446,17 @@ struct LibraryEntry: Codable, Identifiable {
     /// `graphicsAPI` were read for, and whether Steam's launch configuration was
     /// cached (LibraryModel.refreshSteamMetadata); any change reads them again.
     var steamMetadataInstall: String?
-    /// A GOG game (GOGLibrary.swift): its product id. `relativePath` is then its
-    /// program inside C:\GOG Games, from the build's goggame-<id>.info.
+    /// A GOG game's product id (kept so older library files decode; GOG is not supported).
     var gogProductID: String?
-    /// An itch.io game (ItchLibrary.swift): its game id. `relativePath` is then its
-    /// program inside C:\itch.
+    /// An itch.io game's id (kept so older library files decode; itch.io is not supported).
     var itchGameID: Int?
-    /// An Epic Games game (EpicLibrary.swift): its app name. `relativePath` is then
-    /// its program inside C:\Program Files\Epic Games, and each start adds Epic's
-    /// sign-in arguments (EpicLibrary.launchArguments) for that launch only.
+    /// An Epic game's app name (kept so older library files decode; Epic is not supported).
     var epicAppName: String?
-    /// An EA app game (EALibrary.swift): its offer id. `relativePath` is then its
-    /// program inside C:\Program Files\EA Games, and each start first gets the game's
-    /// licence, the EA app's environment and Madeira's stand-in for the EA app's
-    /// local service (EALibrary.prepareLaunch).
+    /// An EA game's offer id (kept so older library files decode; EA is not supported).
     var eaOfferID: String?
-    /// An Xbox / Xodus game (XboxLibrary.swift): its Microsoft Store product id.
-    /// `relativePath` is then its program inside C:\XboxGames.
+    /// An Xbox game's Microsoft Store product id (kept so older library files decode; Xbox is not supported).
     var xboxProductID: String?
-    /// An Amazon Games game (AmazonLibrary.swift): its product id. `relativePath` is then
-    /// its program inside C:\Amazon; it starts like a program added by hand.
+    /// An Amazon Games game's product id (kept so older library files decode; Amazon is not supported).
     var amazonProductID: String?
     /// An Epic game with an official way to start without anti-cheat
     /// (epicAntiCheatOffProgram): nil or true starts that program.
@@ -591,11 +583,12 @@ struct LibraryEntry: Codable, Identifiable {
         desktop != true && steamAppID == nil && epicAppName == nil && gogProductID == nil
             && itchGameID == nil && eaOfferID == nil && amazonProductID == nil && !isBatch
     }
-    /// The Linux prefix key of a game added by hand, or from GOG, itch.io or Amazon (ObeliskLinuxSession.gameHome).
+    /// The Linux prefix key of a game added by hand, or of an old GOG, itch.io or Amazon install
+    /// (ObeliskLinuxSession.gameHome).
     var wineLinuxCustomKey: String {
         if let gogProductID { return "gog-" + gogProductID }
         if let itchGameID { return "itch-\(itchGameID)" }
-        if let amazonProductID { return "amazon-" + AmazonInstall.tag(amazonProductID) }
+        if let amazonProductID { return "amazon-" + Self.amazonTag(amazonProductID) }
         return "custom-" + id.uuidString
     }
     /// A game added by hand, split for Wine Linux: the game's top folder under drive_c
@@ -860,17 +853,17 @@ struct LibraryEntry: Codable, Identifiable {
         transientLock.lock(); defer { transientLock.unlock() }
         return transient[id]
     }
-    /// A GOG game's redistributable installers still to run in this prefix: batch lines
-    /// (GOGSetup.batchLines) that the services batch runs before the program. ContentView
-    /// sets them (or nil) at every start of a GOG game; never part of the saved entry.
-    private static var gogSetup: [UUID: String] = [:]
-    static func setGOGSetup(_ lines: String?, for id: UUID) {
+    /// A game's redistributable installers still to run in this prefix: batch lines
+    /// (RedistSetup.batchLines) that the services batch runs before the program. ContentView
+    /// sets them (or nil) at every start; never part of the saved entry.
+    private static var redistSetup: [UUID: String] = [:]
+    static func setRedistSetup(_ lines: String?, for id: UUID) {
         transientLock.lock(); defer { transientLock.unlock() }
-        gogSetup[id] = lines
+        redistSetup[id] = lines
     }
-    static func gogSetup(for id: UUID) -> String? {
+    static func redistSetup(for id: UUID) -> String? {
         transientLock.lock(); defer { transientLock.unlock() }
-        return gogSetup[id]
+        return redistSetup[id]
     }
     /// ml1163: the directory the program starts in (MADEIRA_WORKDIR): the chosen
     /// working folder, else Steam's for "The game", else the program's own folder.
@@ -885,6 +878,11 @@ struct LibraryEntry: Codable, Identifiable {
     /// (plutonium-start) Plutonium's bootstrapper lives in Plutonium\bin but looks for games\iw5mp.exe from the folder it is
     /// started in. Plutonium's own launcher starts it in the Plutonium folder; started by itself it began in bin and stopped with
     /// "Unable to load binary into memory" (executable "...\Plutonium\bin\games\iw5mp.exe" not found!). nil for any other program.
+    /// An old Amazon install's prefix key: the first three bytes of its product id's SHA-256,
+    /// as the Amazon downloader spelled it, so those games keep the prefix they already have.
+    static func amazonTag(_ id: String) -> String {
+        SHA256.hash(data: Data(id.utf8)).prefix(3).map { String(format: "%02x", $0) }.joined()
+    }
     static func plutoniumFolder(of windowsPath: String) -> String? {
         let path = windowsPath.lowercased()
         guard path.hasSuffix("\\bin\\plutonium-bootstrapper-win32.exe") else { return nil }
@@ -918,11 +916,11 @@ struct LibraryEntry: Codable, Identifiable {
     /// unless startServices.
     /// The condition servicesScript starts with, without building the script (unityUsesSystemAllocator asks it from programArguments).
     var hasServicesScript: Bool {
-        let setup = (Self.gogSetup(for: id) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let setup = (Self.redistSetup(for: id) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return usesLaunchOptions && (startServices == true || !setup.isEmpty)
     }
     var servicesScript: String? {
-        let setup = (Self.gogSetup(for: id) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let setup = (Self.redistSetup(for: id) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard usesLaunchOptions, startServices == true || !setup.isEmpty else { return nil }
         func quoted(_ s: String) -> String { "\"\(s)\"" }
         // Text put into the batch keeps one line each (a line break in the arguments
@@ -947,7 +945,7 @@ struct LibraryEntry: Codable, Identifiable {
             "@echo off",
             "rem Generated by Madeira (ml1163) for \(batchText(title)); rewritten at every launch.",
             "start \"\" \"C:\\windows\\system32\\services.exe\"",
-        ] + (setup.isEmpty ? [] : [setup]) + [   // a GOG game's installers (GOGSetup), already batch text
+        ] + (setup.isEmpty ? [] : [setup]) + [   // the redistributable installers, already batch text
             byName ? "rem Started in the program's folder." : "cd /d \(quoted(batchText(launchDirectory)))",
             extra.isEmpty ? run : run + " " + extra,
         ]
@@ -1572,6 +1570,14 @@ final class LibraryModel: ObservableObject {
     }
     private nonisolated(unsafe) static var resolvedDrive: URL?
     private static let driveLock = NSLock()
+    /// The free space of the volume holding `url`, in bytes, or nil.
+    nonisolated static func freeSpace(at url: URL) -> Int64? {
+        guard let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        else { return nil }
+        let important = values.volumeAvailableCapacityForImportantUsage, plain = values.volumeAvailableCapacity.map(Int64.init)
+        if important == nil && plain == nil { return nil }
+        return max(important ?? 0, plain ?? 0)
+    }
     @Published var enabled = false
     @Published var entries: [LibraryEntry] = [] { didSet { steamPositions = nil } }
     /// Where each Steam game's first entry is in `entries`; made again at the first question after a change.
@@ -1973,270 +1979,6 @@ final class LibraryModel: ObservableObject {
         steamMetadataWaiting[appID] = nil
         guard entries.contains(where: { $0.steamAppID == appID }) else { return }
         persist(entries.filter { $0.steamAppID != appID })
-    }
-    /// A store's cover art as a JPEG of at most 1200 pixels, or nil.
-    static func storeCover(_ url: URL) async -> Data? {
-        guard url.scheme == "https", let (data, response) = try? await URLSession.shared.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 20_000_000,
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                                                             kCGImageSourceThumbnailMaxPixelSize: 1200,
-                                                                             kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
-        else { return nil }
-        return UIImage(cgImage: thumbnail).jpegData(compressionQuality: 0.85)
-    }
-    /// (store-cover-kept) Writes the cover a store sent and returns its file name. A cover the player picked while it was on
-    /// its way has the same file name, so it is not written over: nil. Off: env.MADEIRA_STORE_COVER_KEPT = 0.
-    @MainActor
-    func placeStoreCover(_ jpeg: Data, for id: UUID, asked: Date) -> String? {
-        let dir = Self.documents.appendingPathComponent("madeira-art", isDirectory: true)
-        let name = id.uuidString + ".jpg", file = dir.appendingPathComponent(name)
-        if MadeiraConfig.flag("MADEIRA_STORE_COVER_KEPT") {
-            // The game's page stores the entry a moment after the file, so the file's own date counts too.
-            let written = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
-            if entries.first(where: { $0.id == id })?.coverFile != nil || written.map({ $0 >= asked.addingTimeInterval(-1) }) == true { return nil }
-        }
-        guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
-              (try? jpeg.write(to: file, options: .atomic)) != nil else { return nil }
-        return name
-    }
-    /// (hunt-library-save) The last step of a store's finished download. `entry` was copied from `stored` before the program was
-    /// read and the cover fetched (up to a minute), and saving that copy took back every setting changed meanwhile, or put back a
-    /// game uninstalled meanwhile. Only what the download changed goes onto the entry as it is now.
-    @MainActor
-    func saveDownloaded(_ entry: LibraryEntry, copied stored: LibraryEntry?, same: (LibraryEntry) -> Bool, installed: Bool) {
-        var entry = entry
-        entry.metadataChecked = nil
-        guard LibrarySaveFresh.on else { save(entry); return }
-        guard installed else {
-            LogStore.shared.log("[library] \(entry.title): uninstalled while its entry was being made; not added again"); return
-        }
-        guard var now = entries.first(where: { $0.id == (stored ?? entry).id }) ?? entries.first(where: same) else {
-            if stored == nil { save(entry) }   // else: taken out of the library meanwhile
-            return
-        }
-        // Its page made the entry meanwhile: the same comparison, against an entry nothing was set on.
-        let before = stored ?? LibraryEntry(title: now.title, relativePath: now.relativePath, bits: 0)
-        func take<T: Equatable>(_ field: WritableKeyPath<LibraryEntry, T>, always: Bool = false) {
-            if entry[keyPath: field] != before[keyPath: field], always || now[keyPath: field] == before[keyPath: field] {
-                now[keyPath: field] = entry[keyPath: field]
-            }
-        }
-        // The files' own facts, then what a player can set too: a change made meanwhile stays.
-        take(\.relativePath, always: true); take(\.folderBytes, always: true); take(\.bits, always: true); take(\.graphicsAPI, always: true)
-        take(\.arguments); take(\.workingDirectory); take(\.launchMode); take(\.startServices); take(\.coverFile)
-        // Read again at the next look. (Without its date, save() would take the old files' size and graphics API for the newer ones.)
-        now.metadataRevision = nil
-        save(now)
-    }
-    /// A GOG download finished (GOGLibrary): the game gets its library entry, or an
-    /// existing one follows the new build's program and keeps its title, artwork and
-    /// settings. Arguments and working folder follow GOG's play task unless the player
-    /// changed them. A new entry gets GOG's cover art as its cover image.
-    @MainActor
-    func upsertGOG(_ game: GOGInstalledGame, previous: GOGInstalledGame?, cover: URL?) async {
-        guard !readOnly else { return }
-        let existing = entries.first { $0.gogProductID == game.productID }
-        var entry = existing ?? LibraryEntry(title: game.title, relativePath: game.programPath, bits: 0)
-        entry.gogProductID = game.productID
-        let before = entry.windowsPath
-        entry.relativePath = game.programPath
-        LibraryPrefs.follow(from: before, to: entry.windowsPath)
-        entry.folderBytes = game.installBytes
-        if existing == nil || entry.arguments == (previous?.arguments ?? "") { entry.arguments = game.arguments }
-        if existing == nil || entry.workingDirectory == previous?.workingWindowsPath { entry.workingDirectory = game.workingWindowsPath }
-        let program = Self.drive.appendingPathComponent(game.programPath)
-        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
-            entry.bits = inspected.bits
-            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
-        }
-        let asked = Date()   // (store-cover-kept)
-        if entry.coverFile == nil, let cover, let jpeg = await Self.storeCover(cover) {
-            if let name = placeStoreCover(jpeg, for: entry.id, asked: asked) { entry.coverFile = name }
-        }
-        saveDownloaded(entry, copied: existing, same: { $0.gogProductID == game.productID },
-                       installed: GOGLibrary.shared.installed[game.productID] != nil)
-    }
-    /// A GOG game was uninstalled: its entry goes with its files.
-    func removeGOG(productID: String) {
-        guard entries.contains(where: { $0.gogProductID == productID }) else { return }
-        persist(entries.filter { $0.gogProductID != productID })
-    }
-    /// An itch.io download finished (ItchLibrary): the game gets its library entry, or an
-    /// existing one follows the new program and keeps its title, artwork and settings.
-    /// A new entry gets itch.io's cover art as its cover image. While its program is an
-    /// installer (ItchSetup), the entry starts in the Wine desktop with Windows services
-    /// first; once the installer has installed the game, it starts directly again.
-    @MainActor
-    func upsertItch(_ game: ItchInstalledGame, cover: URL?, setupFinished: Bool = false) async {
-        guard !readOnly else { return }
-        let existing = entries.first { $0.itchGameID == game.gameID }
-        var entry = existing ?? LibraryEntry(title: game.title, relativePath: game.programPath, bits: 0)
-        entry.itchGameID = game.gameID
-        let before = entry.windowsPath
-        entry.relativePath = game.programPath
-        if game.setup == nil, !setupFinished { LibraryPrefs.follow(from: before, to: entry.windowsPath) }   // not to or from an installer's path
-        if game.setup != nil {
-            entry.launchMode = "desktop"; entry.startServices = true
-        } else if setupFinished {
-            entry.launchMode = nil; entry.startServices = nil
-        }
-        entry.folderBytes = game.installBytes
-        let program = Self.drive.appendingPathComponent(game.programPath)
-        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
-            entry.bits = inspected.bits
-            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
-        }
-        let asked = Date()   // (store-cover-kept)
-        if entry.coverFile == nil, let cover, let jpeg = await Self.storeCover(cover) {
-            if let name = placeStoreCover(jpeg, for: entry.id, asked: asked) { entry.coverFile = name }
-        }
-        saveDownloaded(entry, copied: existing, same: { $0.itchGameID == game.gameID },
-                       installed: ItchLibrary.shared.installed[game.gameID] != nil)
-    }
-    /// An itch.io game was uninstalled: its entry goes with its files.
-    func removeItch(gameID: Int) {
-        guard entries.contains(where: { $0.itchGameID == gameID }) else { return }
-        persist(entries.filter { $0.itchGameID != gameID })
-    }
-    /// A Game Jolt download finished (GameJoltLibrary): the game gets a library entry (it is
-    /// listed under Other games), found again by its program. A new entry gets the game's cover.
-    @MainActor
-    func upsertGameJolt(title: String, programPath: String, previous: String? = nil, installBytes: Int64, cover: URL?) async {
-        guard !readOnly else { return }
-        // An update often has another program path (the version in a folder's name): the game's own entry follows it.
-        let existing = entries.first { $0.relativePath == programPath } ?? previous.flatMap { old in entries.first { $0.relativePath == old } }
-        var entry = existing ?? LibraryEntry(title: title, relativePath: programPath, bits: 0)
-        let before = entry.windowsPath
-        entry.relativePath = programPath
-        LibraryPrefs.follow(from: before, to: entry.windowsPath)
-        entry.folderBytes = installBytes
-        let program = Self.drive.appendingPathComponent(programPath)
-        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
-            entry.bits = inspected.bits
-            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
-        }
-        let asked = Date()   // (store-cover-kept)
-        if entry.coverFile == nil, let cover, let jpeg = await Self.storeCover(cover) {
-            if let name = placeStoreCover(jpeg, for: entry.id, asked: asked) { entry.coverFile = name }
-        }
-        saveDownloaded(entry, copied: existing, same: { $0.relativePath == programPath },
-                       installed: GameJoltLibrary.shared.installed.values.contains { $0.programPath == programPath })
-    }
-    /// A Game Jolt game was uninstalled: its entry goes with its files.
-    func removeGameJolt(programPath: String) {
-        guard entries.contains(where: { $0.relativePath == programPath }) else { return }
-        persist(entries.filter { $0.relativePath != programPath })
-    }
-    /// An EA download finished (EALibrary): the game gets its library entry, or an
-    /// existing one follows the new build's program and keeps its title, artwork and
-    /// settings. Arguments follow the build's manifest unless the player changed them.
-    /// A new entry gets EA's cover art as its cover image.
-    @MainActor
-    func upsertEA(_ game: EAInstalledGame, previous: EAInstalledGame?, cover: URL?) async {
-        guard !readOnly else { return }
-        let existing = entries.first { $0.eaOfferID == game.offerID }
-        var entry = existing ?? LibraryEntry(title: game.title, relativePath: game.programPath, bits: 0)
-        entry.eaOfferID = game.offerID
-        let before = entry.windowsPath
-        entry.relativePath = game.programPath
-        LibraryPrefs.follow(from: before, to: entry.windowsPath)
-        entry.folderBytes = game.installBytes
-        if existing == nil || entry.arguments == (previous?.arguments ?? "") { entry.arguments = game.arguments }
-        let program = Self.drive.appendingPathComponent(game.programPath)
-        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
-            entry.bits = inspected.bits
-            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
-        }
-        let asked = Date()   // (store-cover-kept)
-        if entry.coverFile == nil, let cover, let jpeg = await Self.storeCover(cover) {
-            if let name = placeStoreCover(jpeg, for: entry.id, asked: asked) { entry.coverFile = name }
-        }
-        saveDownloaded(entry, copied: existing, same: { $0.eaOfferID == game.offerID },
-                       installed: EALibrary.shared.installed[game.offerID] != nil)
-    }
-    /// An EA game was uninstalled: its entry goes with its files.
-    func removeEA(offerID: String) {
-        guard entries.contains(where: { $0.eaOfferID == offerID }) else { return }
-        persist(entries.filter { $0.eaOfferID != offerID })
-    }
-    /// An Amazon download finished (AmazonLibrary): the game gets its library entry, or an
-    /// existing one follows the new build's program and keeps its title, artwork and
-    /// settings. Arguments and working folder follow the game's fuel.json unless the player
-    /// changed them. A new entry gets Amazon's cover art as its cover image.
-    @MainActor
-    func upsertAmazon(_ game: AmazonInstalledGame, previous: AmazonInstalledGame?, cover: URL?) async {
-        guard !readOnly else { return }
-        let existing = entries.first { $0.amazonProductID == game.productID }
-        var entry = existing ?? LibraryEntry(title: game.title, relativePath: game.programPath, bits: 0)
-        entry.amazonProductID = game.productID
-        let before = entry.windowsPath
-        entry.relativePath = game.programPath
-        LibraryPrefs.follow(from: before, to: entry.windowsPath)
-        entry.folderBytes = game.installBytes
-        if existing == nil || entry.arguments == (previous?.arguments ?? "") { entry.arguments = game.arguments }
-        if existing == nil || entry.workingDirectory == previous?.workingWindowsPath { entry.workingDirectory = game.workingWindowsPath }
-        let program = Self.drive.appendingPathComponent(game.programPath)
-        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
-            entry.bits = inspected.bits
-            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
-        }
-        let asked = Date()   // (store-cover-kept)
-        if entry.coverFile == nil, let cover, let jpeg = await Self.storeCover(cover) {
-            if let name = placeStoreCover(jpeg, for: entry.id, asked: asked) { entry.coverFile = name }
-        }
-        saveDownloaded(entry, copied: existing, same: { $0.amazonProductID == game.productID },
-                       installed: AmazonLibrary.shared.installed[game.productID] != nil)
-    }
-    /// The library starts a program in this drive folder (an Amazon game added by hand): its files stay.
-    func hasProgram(under folder: String) -> Bool {
-        entries.contains { $0.relativePath.lowercased().hasPrefix(folder.lowercased() + "/") }
-    }
-    /// An Amazon game was uninstalled: its entry goes with its files.
-    func removeAmazon(productID: String) {
-        guard entries.contains(where: { $0.amazonProductID == productID }) else { return }
-        persist(entries.filter { $0.amazonProductID != productID })
-    }
-    /// An Epic download finished (EpicLibrary): the game gets its library entry, or an
-    /// existing one follows the new build's program and keeps its title, artwork and
-    /// settings. A new entry gets Epic's cover art as its cover image.
-    @MainActor
-    func upsertEpic(_ game: EpicInstalledGame, cover: URL?) async {
-        guard !readOnly else { return }
-        let existing = entries.first { $0.epicAppName == game.appName }
-        var entry = existing ?? LibraryEntry(title: game.title, relativePath: game.programPath, bits: 0)
-        entry.epicAppName = game.appName
-        let before = entry.windowsPath
-        entry.relativePath = game.programPath
-        LibraryPrefs.follow(from: before, to: entry.windowsPath)
-        entry.folderBytes = game.installBytes
-        let program = Self.drive.appendingPathComponent(game.programPath)
-        if let inspected = await Task.detached(priority: .utility, operation: { try? LibraryModel.inspect(program) }).value {
-            entry.bits = inspected.bits
-            entry.graphicsAPI = inspected.graphicsAPI ?? entry.graphicsAPI
-        }
-        let asked = Date()   // (store-cover-kept)
-        if entry.coverFile == nil, let cover, let jpeg = await Self.epicCover(cover) {
-            if let name = placeStoreCover(jpeg, for: entry.id, asked: asked) { entry.coverFile = name }
-        }
-        saveDownloaded(entry, copied: existing, same: { $0.epicAppName == game.appName },
-                       installed: EpicLibrary.shared.installed[game.appName] != nil)
-    }
-    /// Epic's cover art as a JPEG of at most 1200 pixels, or nil.
-    private static func epicCover(_ url: URL) async -> Data? {
-        guard url.scheme == "https", let (data, response) = try? await URLSession.shared.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 20_000_000,
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                                                             kCGImageSourceThumbnailMaxPixelSize: 1200,
-                                                                             kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
-        else { return nil }
-        return UIImage(cgImage: thumbnail).jpegData(compressionQuality: 0.85)
-    }
-    /// An Epic game was uninstalled: its entry goes with its files.
-    func removeEpic(appName: String) {
-        guard entries.contains(where: { $0.epicAppName == appName }) else { return }
-        persist(entries.filter { $0.epicAppName != appName })
     }
     /// Publishes `next` and writes it. The write (encoding the whole library and replacing the file) happens off the
     /// main thread, newest snapshot wins; `wait` writes before returning and reports whether it worked (start-up).
@@ -3483,24 +3225,10 @@ struct LibraryCardButtonStyle: ButtonStyle {
     }
 }
 
-/// The store sections' sheets, shared by the section that asks for one and the page that presents
-/// it (GOGSheets, ItchSheets, EpicSheets, EASheets, AmazonSheets), and by Search, which opens a store game's sheet.
+/// The Steam section's sheet, opened by Search (which shows it over itself).
 @MainActor final class LibraryStoreSheets: ObservableObject {
     static let shared = LibraryStoreSheets()
     struct Game<ID: Hashable>: Identifiable { let id: ID }
-    @Published var gogGame: Game<String>?
-    @Published var gogSignIn = false
-    @Published var itchGame: Game<Int>?
-    @Published var itchSignIn = false
-    @Published var itchFind = false
-    @Published var epicGame: Game<String>?
-    @Published var epicSignIn = false
-    @Published var eaGame: Game<String>?
-    @Published var eaSignIn = false
-    @Published var amazonGame: Game<String>?
-    @Published var amazonSignIn = false
-    @Published var xboxGame: Game<String>?
-    @Published var xboxSignIn = false
     /// A Steam game's sheet to open from Search: the Steam section opens it (its sheet is its own).
     @Published var steamGame: Game<Int>?
 }
@@ -3811,10 +3539,6 @@ struct ExecutableBrowser: View {
     @State private var error: String?
     var body: some View {
         List {
-            // [battle-net] Get or add Battle.net, at the top of drive_c's list.
-            if BattleNet.enabled, folder.standardizedFileURL == LibraryModel.drive.standardizedFileURL {
-                BattleNetAddRow(select: select)
-            }
             // (game-import) Copy a game's folder or .zip from Files.
             if GameImports.on, folder.standardizedFileURL == LibraryModel.drive.standardizedFileURL { GameImportRow(select: select) }
             if let error { Text(error).foregroundStyle(.red) }
@@ -3822,7 +3546,7 @@ struct ExecutableBrowser: View {
                 if file.hasDirectoryPath {
                     NavigationLink { ExecutableBrowser(folder: file, select: select) } label: { Label(file.lastPathComponent, systemImage: "folder") }
                 } else {
-                    Button { do { select(try BattleNet.inspectPicked(file)) } catch { self.error = error.localizedDescription } } label: {
+                    Button { do { select(try LibraryModel.inspect(file)) } catch { self.error = error.localizedDescription } } label: {
                         Label(file.lastPathComponent, systemImage: file.pathExtension.lowercased() == "exe" ? "app.dashed" : "terminal")
                     }
                 }
@@ -4036,55 +3760,6 @@ struct LibraryDetail: View {
         // A Steam game starts through Madeira Dock (ContentView.launchLibraryEntry)
         // once its files are complete and Dock can sign in; "The game" once its
         // program is chosen (no client or sign-in involved).
-        // A GOG game starts once its files are complete (GOGLibrary).
-        if let product = entry.gogProductID {
-            if GOGLibrary.shared.downloads[product] != nil || GOGLibrary.shared.updateUnfinished(product) {
-                error = L("This game's download has not finished. Resume it and wait for it to complete before playing."); return
-            }
-            if GOGLibrary.shared.installed[product] == nil {
-                error = L("This GOG game is no longer installed. Install it again from the GOG section."); return
-            }
-        }
-        // An itch.io game starts once its files are complete (ItchLibrary).
-        if let game = entry.itchGameID {
-            if ItchLibrary.shared.downloads[game] != nil {
-                error = L("This game's download has not finished. Resume it and wait for it to complete before playing."); return
-            }
-            if ItchLibrary.shared.installed[game] == nil {
-                error = L("This itch.io game is no longer installed. Install it again from the itch.io section."); return
-            }
-        }
-        // An EA game starts once its files are complete and the account is signed in
-        // (EALibrary.prepareLaunch gets its licence and the EA app's environment).
-        if let offer = entry.eaOfferID {
-            if EALibrary.shared.downloads[offer] != nil || EALibrary.shared.updateUnfinished(offer) {
-                error = "This game's download has not finished. Resume it and wait for it to complete before playing."; return
-            }
-            if EALibrary.shared.installed[offer] == nil {
-                error = "This EA game is no longer installed. Install it again from the EA app section."; return
-            }
-            if !EALibrary.shared.signedIn {
-                error = "Sign in to EA in Settings › EA app first. An EA game needs the sign-in to get its licence and start."; return
-            }
-        }
-        // An Amazon game starts once its files are complete; it needs no sign-in (AmazonLibrary).
-        if let product = entry.amazonProductID {
-            if AmazonLibrary.shared.downloads[product] != nil {
-                error = L("This game's download has not finished. Resume it and wait for it to complete before playing."); return
-            }
-            if AmazonLibrary.shared.installed[product] == nil {
-                error = L("This Amazon game is no longer installed. Install it again from the Amazon Games section."); return
-            }
-        }
-        // An Epic game starts once its files are complete (EpicLibrary).
-        if let app = entry.epicAppName {
-            if EpicLibrary.shared.downloads[app] != nil || EpicLibrary.shared.updateUnfinished(app) {
-                error = L("This game's download has not finished. Resume it and wait for it to complete before playing."); return
-            }
-            if EpicLibrary.shared.installed[app] == nil {
-                error = L("Epic Games no longer lists this game as installed. Install it again from the Epic Games section."); return
-            }
-        }
         if let appID = entry.steamAppID {
             // The journal is still there after Madeira was closed during the update; `downloads` is not.
             if SteamOwnedLibrary.shared.downloads[appID] != nil || StoreDownloadSafe.on && SteamOwnedLibrary.shared.hasPartialDownload(appID) {
@@ -4119,7 +3794,7 @@ struct LibraryDetail: View {
     }
     /// The pages the details page links to (iOS Settings style), each with its own Form.
     enum Page: Hashable {
-        case display, controls, launch, compatibility, steam, cloud, achievements, gog, itch, library, iniFiles, advanced
+        case display, controls, launch, compatibility, steam, cloud, achievements, library, iniFiles, advanced
         var title: String {
             switch self {
             case .display: return "Display"
@@ -4130,14 +3805,8 @@ struct LibraryDetail: View {
             case .cloud: return "Steam Cloud"
             case .workshop: return "Steam Workshop"
             case .binds: return "Controller binds"
-            case .epic: return "Epic Games"
-            case .ea: return "EA app"
-            case .amazon: return "Amazon Games"
-            case .xbox: return "Xbox"
             case .assist: return "Gyro aim, turbo & macros"
             case .mouse: return "Mouse"
-            case .gog: return "GOG"
-            case .itch: return "itch.io"
             case .achievements: return "Achievements"
             case .library: return "Library details"
             case .iniFiles: return "Settings files"
@@ -4155,14 +3824,8 @@ struct LibraryDetail: View {
             case .cloud: return "icloud"
             case .workshop: return "square.stack.3d.up"
             case .binds: return "keyboard"
-            case .epic: return "shippingbox"
-            case .ea: return "shippingbox"
-            case .amazon: return "bag"
-            case .xbox: return "xbox.logo"
             case .assist: return "gyroscope"
             case .mouse: return "computermouse"
-            case .gog: return "bag"
-            case .itch: return "bag"
             case .achievements: return "trophy"
             case .library: return "info.circle"
             case .iniFiles: return "doc.text"
@@ -4178,7 +3841,7 @@ struct LibraryDetail: View {
             case .controls: return L("Controller mode, binds and the touch buttons.")
             case .launch: return L("How the game starts.")
             case .compatibility: return LibraryDetail.pageA ? L("Madeira sets these for you. Change one only if you see its problem.") : L("Fixes for games that crash or won't start.")
-            case .steam, .gog, .itch, .epic, .ea, .amazon, .xbox: return L("This game in its store.")
+            case .steam: return L("This game in its store.")
             case .cloud: return L("Saves kept in Steam Cloud.")
             case .workshop: return L("Steam Workshop items for this game.")
             case .achievements: return L("Your achievements in this game.")
@@ -4198,9 +3861,6 @@ struct LibraryDetail: View {
         case binds, assist
         /// Controls › Mouse: speed, invert Y and swapped buttons (MouseTuning).
         case mouse
-        /// An Epic, EA or Amazon game's store page (repair, version, cloud saves, uninstall): on the
-        /// details page itself before the rebuild, a page like Steam's, GOG's and itch.io's now.
-        case epic, ea, amazon, xbox
         /// The game's mods (ModsView.swift), above Advanced.
         case mods
     }
@@ -4252,8 +3912,7 @@ struct LibraryDetail: View {
     /// or library details; a Steam game has its Steam pages.
     private var pageGroups: [[Page]] {
         let launch = entry.usesLaunchOptions || entry.desktop != true
-        let steam: [Page] = entry.steamAppID == nil ? (entry.gogProductID != nil ? [.gog] : entry.itchGameID != nil ? [.itch]
-                                                      : entry.epicAppName != nil ? [.epic] : entry.eaOfferID != nil ? [.ea] : entry.amazonProductID != nil ? [.amazon] : entry.xboxProductID != nil ? [.xbox] : [])
+        let steam: [Page] = entry.steamAppID == nil ? []
             : (SteamOwnedLibrary.cloudEnabled ? [.steam, .cloud, .achievements] : [.steam, .achievements])
                 + (SteamOwnedLibrary.workshopEnabled && Self.showsWorkshop(entry.steamAppID) ? [.workshop] : [])
         // (game-page-a) the maintainer's pick A, Dec 11: Display, Controls, Fixes; Launch, Library details and Settings
@@ -4305,10 +3964,6 @@ struct LibraryDetail: View {
                 if let appID = entry.steamAppID, appID > 0, appID <= Int(UInt32.max) {
                     SteamWorkshopSections(appID: UInt32(appID), title: entry.title)
                 }
-            case .gog:
-                GOGEntrySection(entry: $entry) { leaving = true; closePage() }
-                if let id = entry.gogProductID { GOGCloudSection(appName: id) }
-            case .itch: ItchEntrySection(entry: $entry) { leaving = true; closePage() }
             case .achievements: if let appID = entry.steamAppID { SteamAchievementsSection(appID: appID) }
             case .library: libraryPage
             case .iniFiles: GameIniFilesSection(windowsPath: entry.windowsPath, gameFolder: iniGameFolder)
@@ -4316,14 +3971,6 @@ struct LibraryDetail: View {
             case .advanced:
                 if Self.pageA { advancedPageATop }
                 advancedPage
-            case .epic:
-                if let appName = entry.epicAppName {
-                    EpicEntrySection(entry: $entry) { leaving = true; closePage() }
-                    EpicCloudSection(appName: appName)
-                }
-            case .ea: EAEntrySection(entry: $entry) { leaving = true; closePage() }
-            case .amazon: AmazonEntrySection(entry: $entry) { leaving = true; closePage() }
-            case .xbox: XboxEntrySection(entry: $entry) { leaving = true; closePage() }
             case .binds:
                 // These pages are several Sections: a .toolbar on them is added once per Section and
                 // per row, so the bar showed 5 to 7 Resets (the maintainer, 0.2.83; Apple forums thread 762965,
@@ -4684,8 +4331,6 @@ struct LibraryDetail: View {
                     // goes away (and not at all after a Play, `leaving`), so cleared arguments came back.
                     .onChange(of: entry.arguments) { _, _ in model.save(entry) }
                 LaunchFlagChips(arguments: $entry.arguments)
-                // [battle-net] Battle.net: one button per Blizzard game.
-                if BattleNet.enabled, BattleNet.isBattleNet(entry) { BattleNetGameChips(arguments: $entry.arguments) }
                 // What the next start runs (ml1163: in the Wine desktop, a batch file or
                 // the services batch, what starts the program).
                 Text(entry.commandPreview)
@@ -5110,8 +4755,7 @@ struct LibraryDetail: View {
     }
     /// (storage-screen) The two switches show for a program added by hand (no store record behind it).
     private var removeFilesShown: Bool {
-        StorageUsage.removeFilesEnabled && entry.steamAppID == nil && entry.gogProductID == nil && entry.itchGameID == nil && entry.epicAppName == nil && entry.eaOfferID == nil
-            && entry.amazonProductID == nil && StorageModel.xboxKey(entry) == nil && StorageModel.gameJoltKey(entry) == nil
+        StorageUsage.removeFilesEnabled && entry.steamAppID == nil
     }
 
     @ViewBuilder private var libraryPage: some View {
@@ -5153,33 +4797,19 @@ struct LibraryDetail: View {
         if entry.steamAppID == nil && entry.desktop != true {
             Section("Executable") { Text(entry.windowsPath).font(.caption.monospaced()).textSelection(.enabled) }
             if model.entries.contains(where: { $0.id == entry.id }), BatchMove.movable(entry) { GameMoveSection(entry: $entry) }
-            // Hidden only while the game's store page shows its own Uninstall (same condition as EpicEntrySection,
-            // GOGEntrySection, ItchEntrySection, EAEntrySection, AmazonEntrySection: installed record, no download running); this button did
-            // nothing there (cause unproven). A stale or missing record, or a manual game, keeps the button.
-            // MADEIRA_HIDE_STORE_REMOVE=0 shows it for all.
-            let storeUninstall: Bool = {
-                if let app = entry.epicAppName { return EpicLibrary.shared.installed[app] != nil && EpicLibrary.shared.downloads[app] == nil }
-                if let id = entry.gogProductID { return GOGLibrary.shared.installed[id] != nil && GOGLibrary.shared.downloads[id] == nil }
-                if let id = entry.itchGameID { return ItchLibrary.shared.installed[id] != nil && ItchLibrary.shared.downloads[id] == nil }
-                if let id = entry.eaOfferID { return EALibrary.shared.installed[id] != nil && EALibrary.shared.downloads[id] == nil }
-                if let id = entry.amazonProductID { return AmazonLibrary.shared.installed[id] != nil && AmazonLibrary.shared.downloads[id] == nil }
-                return false
-            }()
-            if !(storeUninstall && MadeiraConfig.flag("MADEIRA_HIDE_STORE_REMOVE")) {
-                Section {
-                    if removeFilesShown {
-                        Toggle("Also delete the program's folder", isOn: $removeFiles).padToggle("gb-remove-files", $removeFiles)
-                        Toggle("Also delete saves and settings", isOn: $removeSaves).padToggle("gb-remove-saves", $removeSaves)
-                    }
-                    Button("Remove from library", role: .destructive) { remove = true }.padItem("gb-remove", cornerRadius: 12, inset: -6) { remove = true }
-                        // (remove-dialog-here) The question hangs off the button, on this page.
-                        .confirmationDialog(Self.removeQuestion, isPresented: Self.removeHere ? $remove : .constant(false), titleVisibility: .visible) {
-                            removeButton
-                        }
-                        .background { NewLookPopupLayer(shown: HuntPadPopups.on && remove) { remove = false } }   // (hunt-pad-popups)
-                } footer: {
-                    if removeFilesShown { Text("Off: only the library entry goes, and your files and saves stay in drive_c. A folder shared with another game is never deleted.") }
+            Section {
+                if removeFilesShown {
+                    Toggle("Also delete the program's folder", isOn: $removeFiles).padToggle("gb-remove-files", $removeFiles)
+                    Toggle("Also delete saves and settings", isOn: $removeSaves).padToggle("gb-remove-saves", $removeSaves)
                 }
+                Button("Remove from library", role: .destructive) { remove = true }.padItem("gb-remove", cornerRadius: 12, inset: -6) { remove = true }
+                    // (remove-dialog-here) The question hangs off the button, on this page.
+                    .confirmationDialog(Self.removeQuestion, isPresented: Self.removeHere ? $remove : .constant(false), titleVisibility: .visible) {
+                        removeButton
+                    }
+                    .background { NewLookPopupLayer(shown: HuntPadPopups.on && remove) { remove = false } }   // (hunt-pad-popups)
+            } footer: {
+                if removeFilesShown { Text("Off: only the library entry goes, and your files and saves stay in drive_c. A folder shared with another game is never deleted.") }
             }
         }
         if let error { Section { Text(error).foregroundStyle(.red) } }
@@ -6172,7 +5802,7 @@ struct MadeiraCredit: View {
 /// MADEIRA_RUNTIME_SETTINGS=0 hides this section.
 /// A sheet opened from Settings; LibraryView presents it from the Form itself.
 enum SettingsSheet: String, Identifiable {
-    case allSettings, steamSignIn, gogSignIn, epicSignIn, eaSignIn, amazonSignIn, xboxSignIn, dock
+    case allSettings, steamSignIn, dock
     /// (storage-screen) The confirm sheet of Settings > Storage (StorageManager.swift).
     case storageDelete
     var id: String { rawValue }
@@ -9672,7 +9302,7 @@ extension LibraryDetail {
         let folder = folderPath.isEmpty ? nil : LibraryModel.drive.appendingPathComponent(folderPath)
         let documents = LibraryModel.documents
         let (antiCheat, free) = await Task.detached(priority: .utility) { () -> (String?, Int64?) in
-            (folder.flatMap(WillItRun.antiCheat(in:)), ItchLibrary.freeSpace(at: documents))
+            (folder.flatMap(WillItRun.antiCheat(in:)), LibraryModel.freeSpace(at: documents))
         }.value
         let items = WillItRun.items(entry, antiCheat: antiCheat, freeBytes: free)
         if items != willItRun {
@@ -9811,12 +9441,6 @@ extension LibraryDetail {
         if group.contains(.advanced) { return L("Game files") }
         switch group.first {
         case .steam?, .cloud?, .achievements?, .workshop?: return "Steam"
-        case .gog?: return "GOG"
-        case .itch?: return "itch.io"
-        case .epic?: return "Epic Games"
-        case .ea?: return "EA app"
-        case .amazon?: return "Amazon Games"
-        case .xbox?: return "Xbox"
         default: return nil
         }
     }
@@ -9828,12 +9452,6 @@ extension LibraryDetail {
         case .launch: return Color(uiColor: .systemGray)
         case .compatibility: return Self.pageA ? .green : .orange
         case .steam, .cloud, .achievements, .workshop: return Color(red: 0.17, green: 0.36, blue: 0.58)
-        case .gog: return Color(red: 0.18, green: 0.48, blue: 0.54)
-        case .itch: return Color(red: 0.72, green: 0.26, blue: 0.23)
-        case .epic: return Color(red: 0.29, green: 0.29, blue: 0.32)
-        case .ea: return Color(red: 0.69, green: 0.45, blue: 0.16)
-        case .amazon: return Color(red: 0.13, green: 0.45, blue: 0.62)
-        case .xbox: return Color(red: 0.06, green: 0.49, blue: 0.06)
         case .library, .iniFiles, .mods, .advanced: return Color(uiColor: .systemGray)
         }
     }

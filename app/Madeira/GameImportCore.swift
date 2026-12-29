@@ -278,3 +278,73 @@ struct GameImporter {
         guard fsync(output) == 0 else { throw GameImportError.write(name, errno) }
     }
 }
+
+
+/// (game-import) The program of a copied game folder: the game's own manifest action when it
+/// names one, else the one .exe that looks like the game (ports Madeira's itch.io finder, so a
+/// folder copied from Files still gets a program without an itch.io download).
+enum GameImportProgram {
+    /// Programs that are never the game: uninstallers, crash reporters, redistributables.
+    static func helper(_ name: String) -> Bool {
+        let n = name.lowercased()
+        return n.hasPrefix("unins") || n.contains("crashhandler") || n.contains("crashreport") || n.contains("redist")
+            || n.hasPrefix("vcredist") || n.hasPrefix("dxsetup") || n.hasPrefix("dxwebsetup") || n.hasPrefix("oalinst")
+            || n.contains("setup") || n.hasPrefix("notification_helper") || n == "zsync.exe" || n.hasPrefix("ue4prereq")
+            || n.hasPrefix("dotnet") || n.hasPrefix("ndp")
+    }
+
+    /// The first [[actions]] path of an .itch.toml manifest (the author's own launch
+    /// action), relative to the folder, or nil.
+    static func manifestAction(_ text: String) -> String? {
+        var inAction = false
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[[") { inAction = line == "[[actions]]"; continue }
+            guard inAction, line.hasPrefix("path"), let eq = line.firstIndex(of: "=") else { continue }
+            var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            // A basic string ("bin\\Game.exe" in the file) has TOML's escapes; a literal one ('...') none.
+            if value.hasPrefix("\""), let end = value.dropFirst().firstIndex(of: "\"") {
+                value = String(value[value.index(after: value.startIndex)..<end]).replacingOccurrences(of: "\\\\", with: "\\")
+            } else if value.hasPrefix("'"), let end = value.dropFirst().firstIndex(of: "'") { value = String(value[value.index(after: value.startIndex)..<end]) }
+            let path = value.replacingOccurrences(of: "\\", with: "/").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard path.lowercased().hasSuffix(".exe"), ItchArchive.safeName(path) == path else { continue }
+            return path
+        }
+        return nil
+    }
+
+    /// The program, relative to `folder`: the manifest's action when it names one there,
+    /// else the only program (helpers aside) within three folder levels, else the one
+    /// named like the game, else the one nearest the top. nil when there is none or
+    /// several equally likely.
+    static func find(in folder: URL, title: String) -> String? {
+        let fm = FileManager.default
+        if let text = try? String(contentsOf: folder.appendingPathComponent(".itch.toml"), encoding: .utf8),
+           let path = manifestAction(text), fm.fileExists(atPath: folder.appendingPathComponent(path).path) {
+            return path
+        }
+        var programs: [String] = []
+        let base = folder.resolvingSymlinksInPath().standardizedFileURL.path
+        if let walker = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) {
+            for case let url as URL in walker {
+                let relative = String(url.resolvingSymlinksInPath().standardizedFileURL.path.dropFirst(base.count + 1))
+                if relative.split(separator: "/").count > 4 { walker.skipDescendants(); continue }
+                if url.pathExtension.lowercased() == "exe", !helper(url.lastPathComponent) { programs.append(relative) }
+            }
+        }
+        return choose(programs, title: title)
+    }
+
+    static func choose(_ programs: [String], title: String) -> String? {
+        if programs.count == 1 { return programs[0] }
+        guard !programs.isEmpty else { return nil }
+        func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let wanted = key(title)
+        let named = programs.filter { key(($0 as NSString).lastPathComponent.replacingOccurrences(of: ".exe", with: "", options: .caseInsensitive)) == wanted }
+        if named.count == 1 { return named[0] }
+        let depth = { (p: String) in p.split(separator: "/").count }
+        let top = programs.map(depth).min()!
+        let shallow = programs.filter { depth($0) == top }
+        return shallow.count == 1 ? shallow[0] : nil
+    }
+}

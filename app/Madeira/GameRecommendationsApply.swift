@@ -121,8 +121,7 @@ extension GameRecommendations {
     /// changed, so the caller saves the entry.
     @discardableResult
     static func prepare(_ entry: inout LibraryEntry, new: Bool = false) -> Bool {
-        let moved = BattleNet.moveOverwatchCard(&entry)   // (ow2-launcher-card)
-        return prepareList(&entry, new: new) || moved
+        return prepareList(&entry, new: new)
     }
 
     private static func prepareList(_ entry: inout LibraryEntry, new: Bool) -> Bool {

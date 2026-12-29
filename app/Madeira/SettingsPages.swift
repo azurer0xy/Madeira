@@ -10,19 +10,12 @@ import CoreHaptics
 
 enum SettingsPages {
     enum Page: Hashable, CaseIterable {
-        case steam, gog, itch, gamejolt, epic, ea, amazon, xbox, runtimes, displayGraphics, memory, pointer, controllers, jit, signing, storage, saves, drives,
+        case steam, runtimes, displayGraphics, memory, pointer, controllers, jit, signing, storage, saves, drives,
              appearance, advanced, logs, credits, compatibility
 
         var title: String {
             switch self {
             case .steam: return "Steam and Dock"
-            case .gog: return "GOG"
-            case .itch: return "itch.io"
-            case .gamejolt: return "Game Jolt"
-            case .epic: return "Epic Games"
-            case .ea: return "EA app"
-            case .amazon: return "Amazon Games"
-            case .xbox: return "Xbox"
             case .runtimes: return "Runtimes"
             case .displayGraphics: return "Display and Graphics"
             case .memory: return "Memory and sync"
@@ -44,13 +37,6 @@ enum SettingsPages {
         var symbol: String {
             switch self {
             case .steam: return "shippingbox"
-            case .gog: return "bag"
-            case .itch: return "arrow.down.app"
-            case .gamejolt: return "link.badge.plus"
-            case .epic: return "gamecontroller"
-            case .ea: return "arrow.down.circle"
-            case .amazon: return "bag.badge.plus"
-            case .xbox: return "xbox.logo"
             case .runtimes: return "puzzlepiece.extension"
             case .displayGraphics: return "display"
             case .memory: return "memorychip"
@@ -77,13 +63,6 @@ enum SettingsPages {
             func rgb(_ value: Int) -> Color { Color(red: Double(value >> 16) / 255, green: Double(value >> 8 & 0xff) / 255, blue: Double(value & 0xff) / 255) }
             switch self {
             case .steam: return rgb(0x2b5d93)
-            case .gog: return rgb(0x2f7a8a)
-            case .itch: return rgb(0xb8433b)
-            case .gamejolt: return rgb(0x2f7f6f)
-            case .epic: return rgb(0x4a4b52)
-            case .ea: return rgb(0xb0732a)
-            case .amazon: return rgb(0x1f729e)
-            case .xbox: return rgb(0x107c10)
             case .runtimes: return rgb(0x6a5acd)
             case .displayGraphics: return rgb(0x2e8b57)
             case .memory: return rgb(0xc0574a)
@@ -103,13 +82,6 @@ enum SettingsPages {
         var blurb: String {
             switch self {
             case .steam: return L("Sign in to Steam and start games with Madeira Dock.")
-            case .gog: return L("Sign in to GOG to install your GOG games.")
-            case .itch: return L("Sign in to itch.io to install your itch.io games.")
-            case .gamejolt: return L("Add a Game Jolt game by its link and download its Windows build.")
-            case .epic: return L("Sign in to Epic Games to install your Epic games.")
-            case .ea: return L("Sign in to the EA app to install your EA games.")
-            case .amazon: return L("Sign in to Amazon Games to install your Amazon games.")
-            case .xbox: return L("Sign in to Xbox to install your Xbox & Game Pass PC games.")
             case .runtimes: return L("The extra Windows parts some games need to start.")
             case .displayGraphics: return L("How games are drawn, and their frame rate on this screen.")
             case .memory: return L("How games use this device's memory.")
@@ -132,13 +104,6 @@ enum SettingsPages {
         @MainActor var shown: Bool {
             switch self {
             case .steam: return SteamSettingsSection.shown
-            case .gog: return GOGLibrary.enabled
-            case .itch: return ItchLibrary.enabled
-            case .gamejolt: return GameJoltLibrary.enabled
-            case .epic: return EpicLibrary.enabled
-            case .ea: return EALibrary.enabled
-            case .amazon: return AmazonLibrary.enabled
-            case .xbox: return XboxLibrary.enabled
             case .controllers: return ControllersTab.enabled   // controllers-tab, env.MADEIRA_CONTROLLERS_TAB = 1
             case .signing: return SigningRefresh.enabled
             case .storage: return StorageUsage.enabled
@@ -157,7 +122,7 @@ enum SettingsPages {
         ("Games", [.compatibility, .displayGraphics, .memory, .pointer, .controllers, .runtimes]),
         ("Storage", [.storage, .saves, .drives]),
         ("This device", [.jit, .signing]),
-        ("Stores", [.steam, .gog, .itch, .gamejolt, .epic, .ea, .amazon, .xbox]),
+        ("Stores", [.steam]),
         ("Look", [.appearance]),
         ("Help", [.logs, .advanced]),
         ("About", [.credits]),
@@ -213,11 +178,6 @@ struct SettingsPageView: View {
                     switch sheet {
                     case .allSettings: AllSettingsView()
                     case .steamSignIn: SteamSignInView()
-                    case .gogSignIn: GOGSignInView()
-                    case .epicSignIn: EpicSignInView()
-                    case .eaSignIn: EASignInView()
-                    case .amazonSignIn: AmazonSignInView()
-                    case .xboxSignIn: XboxSignInView()
                     case .dock: MadeiraDockView(start: startDock)
                     case .storageDelete: StorageConfirmSheet()
                     }
@@ -231,13 +191,6 @@ struct SettingsPageView: View {
     @ViewBuilder private var content: some View {
         switch page {
         case .steam: SteamSettingsSection(open: { sheet = $0 })
-        case .gog: GOGSettingsSection(open: { sheet = $0 })
-        case .itch: ItchSettingsSection()
-        case .gamejolt: GameJoltSettingsSection()   // (gamejolt-library) off: env.MADEIRA_GAMEJOLT = 0
-        case .epic: EpicSettingsSection(open: { sheet = $0 })
-        case .ea: EASettingsSection(open: { sheet = $0 })
-        case .amazon: AmazonSettingsSection(open: { sheet = $0 })
-        case .xbox: XboxSettingsSection(open: { sheet = $0 })
         case .runtimes:
             if ObeliskLinuxSession.bundled { ObeliskLinuxSettingsSection() }
             WineMonoSettingsSection()

@@ -502,7 +502,7 @@ struct UnityOptionsPage: View {
 
     private func save() {
         guard let original, let key else { return }
-        if EpicLibrary.shared.sessionRunning {
+        if LibraryModel.shared.current != nil || wine_process_is_running() != 0 || wineserver_is_running() != 0 {
             error = "Close the game first. Wine keeps these options in memory while a game runs and would write over the change."
             return
         }
