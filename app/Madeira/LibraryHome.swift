@@ -75,7 +75,7 @@ enum LibraryHome {
     @Published private(set) var added: [String: Date] = [:]
     private var reading = false
 
-    static let barStores: [NewLookStore] = [.steam, .epic, .gog, .xbox]
+    static let barStores: [NewLookStore] = [.steam]
 
     func games(_ all: [LibraryReadyGame], in section: Section, pins: [String]) -> [LibraryReadyGame] {
         switch section {
@@ -715,8 +715,7 @@ struct LibraryHomePage: View {
     }
 
     private var barSections: [LibraryHomeModel.Section] {
-        [.home, .store(.steam), .store(.epic), .store(.gog)]
-            + (games.contains { $0.id.hasPrefix(NewLookStore.xbox.prefix) } ? [.store(.xbox)] : []) + [.others]
+        [.home, .store(.steam)] + [.others]
     }
     /// What the bar marks: a store with no place of its own is under Other.
     private var barPicked: LibraryHomeModel.Section? {
@@ -726,7 +725,6 @@ struct LibraryHomePage: View {
     private func barTitle(_ section: LibraryHomeModel.Section) -> String {
         switch section {
         case .home: return L("All")
-        case .store(.epic): return "Epic"
         default: return section.title
         }
     }

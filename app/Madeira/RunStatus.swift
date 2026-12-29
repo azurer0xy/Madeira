@@ -543,14 +543,11 @@ struct FluxGridPage: View {
     @ObservedObject private var select = LibrarySelect.shared
 
     enum StoreFilter: String, CaseIterable {
-        case all, steam, epic, gog, xbox, other
+        case all, steam, other
         var name: String {
             switch self {
             case .all: return L("All")
             case .steam: return "Steam"
-            case .epic: return "Epic"
-            case .gog: return "GOG"
-            case .xbox: return "Xbox"
             case .other: return L("Other")
             }
         }
@@ -558,10 +555,7 @@ struct FluxGridPage: View {
             switch self {
             case .all: return true
             case .steam: return game.id.hasPrefix("steam:")
-            case .epic: return game.id.hasPrefix("epic:")
-            case .gog: return game.id.hasPrefix("gog:")
-            case .xbox: return game.id.hasPrefix("xbox:")
-            case .other: return !(game.id.hasPrefix("steam:") || game.id.hasPrefix("epic:") || game.id.hasPrefix("gog:") || game.id.hasPrefix("xbox:"))
+            case .other: return !game.id.hasPrefix("steam:")
             }
         }
     }

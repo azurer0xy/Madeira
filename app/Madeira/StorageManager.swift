@@ -78,7 +78,7 @@ struct StorageRow: Identifiable, Equatable, Sendable {
 
     var deletable: Bool { if case .info = kind { return false }; return true }
     var isGame: Bool {
-        switch kind { case .steam, .epic, .gog, .ea, .amazon, .itch, .xbox, .gameJolt, .program: return true; default: return false }
+        switch kind { case .steam, .program: return true; default: return false }
     }
     var isProgram: Bool { if case .program = kind { return true }; return false }
 }
