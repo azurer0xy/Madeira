@@ -1,0 +1,108 @@
+name: Build & Release beta IPA
+
+# Produces dist/Madeira.ipa (ad-hoc signed, meant to be re-signed on-device by
+# SideStore/AltStore with the tester's own Apple ID) and publishes it as a
+# GitHub pre-release ("beta") with the IPA attached.
+#
+# Prerequisite: a macOS runner that can complete the full toolchain build.
+# By default it targets the self-hosted label "xcode-27" (same toolchain as
+# build.yml). Override either:
+#   - at dispatch time via the "runner" input, or
+#   - repo variable MADEIRA_RUNNER (Settings > Secrets and variables > Actions).
+# GitHub-hosted macOS (macos-14 / macos-15) is billed and this build is very
+# heavy (LLVM, Wine, FEX, DXMT, Mesa, ffmpeg, gnutls, rust) — a self-hosted
+# Apple-silicon Mac with Xcode + Homebrew is strongly recommended.
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label to build on"
+        required: false
+        default: "xcode-27"
+      prerelease:
+        description: "Mark the GitHub release as a pre-release (beta)"
+        type: boolean
+        required: false
+        default: true
+  push:
+    tags:
+      - "*-beta"
+      - "*-beta.*"
+      - "v*-beta*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: beta-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Mirror rpmalloc as in build.yml (off when repo var MADEIRA_RPMALLOC_MIRROR = 0).
+env:
+  GIT_CONFIG_COUNT: ${{ vars.MADEIRA_RPMALLOC_MIRROR == '0' && '0' || '1' }}
+  GIT_CONFIG_KEY_0: url.https://github.com/camhoc/Madeira.git.insteadOf
+  GIT_CONFIG_VALUE_0: https://github.com/willfaust/rpmalloc.git
+
+jobs:
+  build:
+    runs-on: ${{ github.event.inputs.runner || vars.MADEIRA_RUNNER || 'xcode-27' }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Build IPA (installs brew deps + native toolchain via build-ipa.sh)
+        run: tools/build-ipa.sh
+
+      - name: Validate IPA
+        run: |
+          test -s dist/Madeira.ipa
+          unzip -tq dist/Madeira.ipa
+          python3 tools/build/runtime-components.py ipa dist/Madeira.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Madeira-beta-ipa
+          path: dist/Madeira.ipa
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Resolve release tag & version
+        id: meta
+        run: |
+          VERSION="$(grep -m1 'MARKETING_VERSION = ' app/Madeira.xcodeproj/project.pbxproj | tr -dc '0-9.')"
+          SHA="$(git rev-parse --short HEAD)"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+            TAG="beta-$(echo "$BRANCH" | tr '/' '-')-${SHA}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub beta release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHA: ${{ steps.meta.outputs.sha }}
+          PRERELEASE: ${{ github.event.inputs.prerelease }}
+        run: |
+          NOTES="Madeira ${VERSION} (commit ${SHA}) — ad-hoc signed IPA.
+          Install via SideStore/AltStore (re-signs on-device with your Apple ID).
+          JIT requires Madeira + SideStore loopback on the same network; iOS allows one VPN at a time."
+          FLAGS=(--title "Madeira ${VERSION} beta ${SHA}")
+          if [[ "${PRERELEASE}" != "false" ]]; then FLAGS+=(--prerelease); fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/Madeira.ipa --clobber
+          else
+            gh release create "$TAG" dist/Madeira.ipa --target "$(git rev-parse HEAD)" --notes "$NOTES" "${FLAGS[@]}"
+          fi
+          echo "Published: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
